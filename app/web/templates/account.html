@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+{% block title %}Your account · Research Integrity Checker{% endblock %}
+{% block description %}Your account settings, data export and deletion.{% endblock %}
+
+{% block content %}
+<section class="section">
+  <div class="container">
+
+    <header style="margin-bottom: var(--space-6)">
+      <p class="eyebrow">Account</p>
+      <h1 style="font-size: var(--text-2xl); margin-top: var(--space-1)">
+        {{ account.display_name or account.email }}
+      </h1>
+      <p class="subtle" style="font-size: var(--text-sm)">
+        {{ account.email }}
+        {% if account.created_at %}
+          · joined {{ account.created_at.strftime('%d %B %Y') }}
+        {% endif %}
+        {% if account.role == 'admin' %}· administrator{% endif %}
+      </p>
+    </header>
+
+    {# ================= What we hold ================= #}
+    <h2 style="font-size: var(--text-lg)">What this service holds about you</h2>
+    <div class="account-grid" style="margin-bottom: var(--space-4)">
+      <div class="stat-tile">
+        <div class="stat-tile__value">{{ "{:,}".format(account.submission_count) }}</div>
+        <div class="stat-tile__label">submission{{ '' if account.submission_count == 1 else 's' }}</div>
+      </div>
+      <div class="stat-tile">
+        <div class="stat-tile__value">{{ "{:,}".format(account.report_count) }}</div>
+        <div class="stat-tile__label">report{{ '' if account.report_count == 1 else 's' }}</div>
+      </div>
+      <div class="stat-tile">
+        <div class="stat-tile__value">{{ "{:,}".format(account.reference_count) }}</div>
+        <div class="stat-tile__label">reference{{ '' if account.reference_count == 1 else 's' }} checked</div>
+      </div>
+    </div>
+
+    <p class="subtle" style="font-size: var(--text-sm)">
+      Kept for <strong>12 months</strong>. Uploaded files are deleted within
+      <strong>24 hours</strong>; your email until you delete your account.
+    </p>
+
+    {% if account.latest_report_public_id %}
+      <p style="margin-top: var(--space-3)">
+        <a href="{{ url_for('reports.view', public_id=account.latest_report_public_id) }}">
+          Open your most recent report
+          {%- if account.latest_report_at %}
+            ({{ account.latest_report_at.strftime('%d %b %Y') }})
+          {%- endif %} &rarr;
+        </a>
+      </p>
+    {% endif %}
+
+    <hr style="margin: var(--space-8) 0; border: none; border-top: 1px solid var(--border)">
+
+    {# ================= Profile ================= #}
+    <h2 style="font-size: var(--text-lg)">Profile</h2>
+    <form method="post" action="{{ url_for('account.update_profile') }}"
+          style="max-width: 24rem">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="field">
+        <span class="field__label">Display name</span>
+        <input class="field__input" type="text" name="display_name"
+               value="{{ account.display_name or '' }}" maxlength="255"
+               autocomplete="name">
+        <span class="field__hint">Shown instead of your email address.</span>
+      </label>
+      <button type="submit" class="btn">Save</button>
+    </form>
+
+    <hr style="margin: var(--space-8) 0; border: none; border-top: 1px solid var(--border)">
+
+    {# ================= Password ================= #}
+    <h2 style="font-size: var(--text-lg)">Change password</h2>
+    {#
+      The current password is required even though a session is open, because
+      otherwise a stolen cookie converts into permanent account takeover.
+      The field label says it is required; the user does not need the threat
+      model.
+    #}
+    <p class="subtle" style="font-size: var(--text-sm); max-width: 38rem">
+      Signs out every other device.
+    </p>
+    <form method="post" action="{{ url_for('account.change_password') }}"
+          style="max-width: 24rem; margin-top: var(--space-4)">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="field">
+        <span class="field__label">Current password</span>
+        <input class="field__input" type="password" name="current_password"
+               required autocomplete="current-password">
+      </label>
+      <label class="field">
+        <span class="field__label">New password</span>
+        <input class="field__input" type="password" name="new_password"
+               required minlength="12" autocomplete="new-password">
+        <span class="field__hint">At least 12 characters. No required symbols.</span>
+      </label>
+      <label class="field">
+        <span class="field__label">Confirm new password</span>
+        <input class="field__input" type="password" name="confirm_password"
+               required minlength="12" autocomplete="new-password">
+      </label>
+      <button type="submit" class="btn">Change password</button>
+    </form>
+
+    <hr style="margin: var(--space-8) 0; border: none; border-top: 1px solid var(--border)">
+
+    {# ================= Sessions ================= #}
+    <h2 style="font-size: var(--text-lg)">Signed-in devices</h2>
+    <p class="subtle" style="font-size: var(--text-sm); max-width: 38rem">
+      Expire after 7 days idle, 30 days absolute. Signing out here takes
+      effect immediately.
+    </p>
+
+    <div style="margin-top: var(--space-4); max-width: 44rem">
+      {% for s in account.sessions %}
+        <div class="session-row">
+          <div>
+            <strong>{{ s.device_label }}</strong>
+            {% if s.is_current %}
+              <span class="subtle">· this device</span>
+            {% endif %}
+            <div class="subtle" style="font-size: var(--text-xs)">
+              {% if s.last_seen_at %}
+                last used {{ s.last_seen_at.strftime('%d %b %Y, %H:%M') }}
+              {% endif %}
+              {% if s.created_at %}
+                · signed in {{ s.created_at.strftime('%d %b %Y') }}
+              {% endif %}
+            </div>
+          </div>
+          {% if not s.is_current %}
+            <form method="post" action="{{ url_for('account.revoke_session') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="session_id" value="{{ s.session_id }}">
+              <button type="submit" class="btn btn--small">Sign out</button>
+            </form>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </div>
+
+    {% if account.other_session_count %}
+      <form method="post" action="{{ url_for('account.revoke_session') }}"
+            style="margin-top: var(--space-4)">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="all_others" value="yes">
+        <button type="submit" class="btn">
+          Sign out all {{ account.other_session_count }} other device{{ '' if account.other_session_count == 1 else 's' }}
+        </button>
+      </form>
+    {% endif %}
+
+    <hr style="margin: var(--space-8) 0; border: none; border-top: 1px solid var(--border)">
+
+    {# ================= Export — DPDP right of access ================= #}
+    <h2 style="font-size: var(--text-lg)">Download your data</h2>
+    {#
+      The export's own `not_included` section lists what is withheld and why —
+      the password hash (a credential; shipping it makes the download an
+      offline cracking target) and session tokens (would make the file usable
+      as a login). Repeating it here was telling the user twice.
+    #}
+    <p style="max-width: 38rem">
+      One JSON file: your account, submissions, references, reports, sign-in
+      history and audit entries. It lists what it leaves out, and why.
+    </p>
+    <p style="margin-top: var(--space-4)">
+      <a class="btn btn--primary"
+         href="{{ url_for('account.export_json') }}">
+        Download JSON export
+      </a>
+    </p>
+    {% if not account.has_data_to_export %}
+      <p class="subtle" style="font-size: var(--text-sm); margin-top: var(--space-2)">
+        You have not submitted anything yet, so the export will contain your
+        account record and little else.
+      </p>
+    {% endif %}
+
+    <hr style="margin: var(--space-8) 0; border: none; border-top: 1px solid var(--border)">
+
+    {# ================= Delete — DPDP right of erasure ================= #}
+    <div class="danger-zone">
+      <h2 style="font-size: var(--text-lg); margin-top: 0">Delete your account</h2>
+      <p style="max-width: 38rem">
+        This permanently deletes your account and
+        <strong>{{ deletion.submissions }}</strong> submission{{ '' if deletion.submissions == 1 else 's' }},
+        <strong>{{ deletion.reports }}</strong> report{{ '' if deletion.reports == 1 else 's' }} and
+        <strong>{{ deletion.references }}</strong> stored reference{{ '' if deletion.references == 1 else 's' }}.
+        It cannot be undone.
+      </p>
+      {#
+        Not a loophole: erasure on request and a year of security logs are
+        both required, and ON DELETE SET NULL on audit_log.user_id satisfies
+        both. The user needs the fact, not the reconciliation.
+      #}
+      <p class="subtle" style="font-size: var(--text-sm); max-width: 38rem">
+        Security audit entries are kept with your identity removed.
+      </p>
+      <p style="margin-top: var(--space-4)">
+        <a class="btn" href="{{ url_for('account.delete') }}">
+          Delete my account&hellip;
+        </a>
+      </p>
+      <p class="subtle" style="font-size: var(--text-xs); margin-top: var(--space-2)">
+        Download your data first if you want a copy.
+      </p>
+    </div>
+
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,97 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Ingest · Admin · Research Integrity Checker{% endblock %}
+{% block admin_title %}Ingest{% endblock %}
+
+{% block admin_subtitle %}
+  <p class="subtle" style="font-size: var(--text-sm)">
+    Upstream data as of
+    <strong>{{ freshness.source_asof.strftime('%d %B %Y')
+               if freshness.source_asof else 'unknown' }}</strong>,
+    last successful pull
+    {{ freshness.last_success_at.strftime('%d %b %Y %H:%M')
+       if freshness.last_success_at else 'never' }}.
+  </p>
+{% endblock %}
+
+{% block admin_content %}
+
+{#
+  WHY COMMANDS AND NOT BUTTONS — kept here rather than on the page, which is
+  where this explanation used to be. docs/07 §6 specifies a POST to trigger
+  the pull, but the job reads a 72,000-row CSV and writes for tens of
+  seconds: inside a request it blocks a worker, cannot report progress, and
+  strands a half-finished ingest if the request is abandoned. docs/04 §1 puts
+  long work on RQ workers, which are not running in this build.
+
+  An operator needs to know what to run, not why the button is absent.
+#}
+<h2 style="font-size: var(--text-lg)">Running a pull</h2>
+<p style="max-width: 46rem">
+  Run these on the host. The ingest is long-running, so it is not triggered
+  from this page.
+</p>
+
+<pre style="background: var(--surface-sunken); padding: var(--space-4);
+            border-radius: 8px; overflow-x: auto; font-size: var(--text-sm)"><code># Pull the latest Retraction Watch CSV into MySQL
+git -C data/retraction-watch-data pull
+python scripts/ingest_retraction_watch.py
+
+# Load authorship for papers already ingested (safe to re-run)
+python scripts/ingest_retraction_watch.py --backfill-authors
+
+# Parse and report without writing anything
+python scripts/ingest_retraction_watch.py --dry-run</code></pre>
+
+<p class="subtle" style="font-size: var(--text-sm); max-width: 46rem">
+  Idempotent on <code>rw_record_id</code> — re-running adds only new notices.
+  Every run is recorded below, including failures.
+</p>
+
+<h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">History</h2>
+<table class="admin-table">
+  <thead>
+    <tr>
+      <th scope="col">Job</th>
+      <th scope="col">Started</th>
+      <th scope="col">Outcome</th>
+      <th scope="col" class="num">Read</th>
+      <th scope="col" class="num">Inserted</th>
+      <th scope="col" class="num">Skipped</th>
+      <th scope="col" class="num">Seconds</th>
+      <th scope="col">Detail</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for run in runs %}
+      <tr>
+        <td>{{ run.job_name }}</td>
+        <td>{{ run.started_at.strftime('%d %b %Y %H:%M') if run.started_at else '—' }}</td>
+        <td>
+          <span class="pill pill--{{ 'ok' if run.outcome == 'SUCCESS'
+                                     else 'critical' if run.outcome == 'FAILED'
+                                     else 'unknown' }}">{{ run.outcome }}</span>
+        </td>
+        <td class="num">{{ "{:,}".format(run.rows_read or 0) }}</td>
+        <td class="num">{{ "{:,}".format(run.rows_inserted or 0) }}</td>
+        <td class="num">{{ "{:,}".format(run.rows_skipped or 0) }}</td>
+        <td class="num">{{ run.duration_seconds if run.duration_seconds is not none else '—' }}</td>
+        <td>{{ (run.detail or '')[:90] }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{#
+  The UGC-CARE upload in docs/07 §6 is deferred: no machine-readable feed, no
+  stable format, scoped out in PLAN.md §3 and recorded in
+  data-inspection.md §11. Consequence worth knowing when reading verdicts:
+  VENUE_FLAG keys on UGC_CARE, so nothing populates it and the verdict is
+  unreachable outside the demo fixture.
+#}
+<h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">UGC-CARE</h2>
+<p class="subtle" style="max-width: 46rem">
+  Not available — the list has no machine-readable feed. Venue checks run
+  against DOAJ only.
+</p>
+
+{% endblock %}

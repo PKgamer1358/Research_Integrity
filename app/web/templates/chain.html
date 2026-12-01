@@ -1,0 +1,804 @@
+{% extends "base.html" %}
+
+{% set is_sub_graph = (graph and graph.summary.is_submission_graph) %}
+{% set ref_name = (graph.item_title if graph else (chain.reference_title if chain else ''))
+                  or (graph.item_doi if graph else (chain.reference_doi if chain else ''))
+                  or ("Submission " ~ (graph.report_public_id if graph else '')) %}
+
+{% block title %}Explainable Citation Integrity Graph · {{ graph.report_public_id if graph else chain.report_public_id }} · Research Integrity Checker{% endblock %}
+{% block description %}Focused retraction citation integrity graph showing confirmed retracted papers and the citation paths connecting them to the submitted paper.{% endblock %}
+
+{% block head %}
+<style>
+  /* ---------------------------------------------------------------------
+     Focused Explainable Retraction Integrity Graph
+     --------------------------------------------------------------------- */
+  .graph-page-header {
+    margin-bottom: 1.25rem;
+  }
+  .graph-summary-card {
+    background: var(--surface-alt, #161B26);
+    border: 1px solid var(--border, #333741);
+    border-radius: 0.75rem;
+    padding: 1.25rem;
+    margin-bottom: 1.25rem;
+  }
+  .graph-metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 1rem;
+    margin-top: 0.85rem;
+  }
+  .metric-box {
+    background: var(--surface, #0C111D);
+    border: 1px solid var(--border, #333741);
+    border-radius: 0.5rem;
+    padding: 0.85rem 1rem;
+    display: flex;
+    flex-direction: column;
+  }
+  .metric-box .metric-num {
+    font-size: 1.6rem;
+    font-weight: 700;
+    line-height: 1.15;
+    color: var(--text-primary, #F9FAFB);
+    font-variant-numeric: tabular-nums;
+  }
+  .metric-box .metric-label {
+    font-size: 0.75rem;
+    color: var(--text-secondary, #CECFD2);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-top: 0.25rem;
+  }
+  .metric-num.retracted { color: #f87171; }
+  .metric-num.chain-risk { color: #a78bfa; }
+  .metric-num.submitted { color: #38bdf8; }
+
+  /* Toolbar */
+  .graph-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    background: var(--surface-alt, #161B26);
+    border: 1px solid var(--border, #333741);
+    border-radius: 0.5rem;
+    padding: 0.65rem 1rem;
+    margin-bottom: 1rem;
+  }
+  .toolbar-group {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+  .toolbar-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    background: var(--surface-sunken, #1F242F);
+    border: 1px solid var(--border, #333741);
+    color: var(--text-primary, #F9FAFB);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    padding: 0.38rem 0.75rem;
+    border-radius: 0.375rem;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+    text-decoration: none;
+  }
+  .toolbar-btn:hover {
+    border-color: var(--accent, #22D3EE);
+  }
+  .toolbar-btn.active {
+    background: var(--primary, #0284c7);
+    color: #ffffff;
+    border-color: var(--primary, #0284c7);
+  }
+
+  /* Legend */
+  .graph-legend-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1.1rem;
+    background: var(--surface-alt, #161B26);
+    border: 1px solid var(--border, #333741);
+    border-radius: 0.5rem;
+    padding: 0.75rem 1rem;
+    margin-bottom: 1rem;
+    font-size: 0.8125rem;
+    color: var(--text-primary, #F9FAFB);
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .legend-color-dot {
+    width: 0.85rem;
+    height: 0.85rem;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  /* Main Workspace */
+  .graph-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 25rem;
+    gap: 1.25rem;
+    align-items: start;
+    margin-bottom: 2rem;
+  }
+  @media (max-width: 72rem) {
+    .graph-workspace {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .canvas-container {
+    position: relative;
+    background: var(--surface, #0C111D);
+    border: 1px solid var(--border, #333741);
+    border-radius: 0.75rem;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+    overflow: hidden;
+    min-height: 480px;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  #cy {
+    width: 100%;
+    height: 600px;
+    display: block;
+    background: var(--surface, #0C111D);
+  }
+  @media (max-width: 720px) {
+    .canvas-container {
+      min-height: 360px;
+    }
+    #cy {
+      height: 420px;
+    }
+  }
+  .canvas-overlay-hint {
+    position: absolute;
+    bottom: 0.75rem;
+    left: 0.75rem;
+    font-size: 0.75rem;
+    color: var(--text-secondary, #CECFD2);
+    background: rgba(12, 17, 29, 0.88);
+    padding: 0.3rem 0.6rem;
+    border-radius: 0.35rem;
+    pointer-events: none;
+    border: 1px solid var(--border, #333741);
+  }
+  .graph-error-banner {
+    background: rgba(220, 38, 38, 0.14);
+    border: 1px solid rgba(220, 38, 38, 0.45);
+    color: #fca5a5;
+    padding: 0.65rem 1rem;
+    border-radius: 0.5rem;
+    margin-bottom: 1rem;
+    font-size: 0.875rem;
+  }
+
+  /* Empty / Clean Submission Banner */
+  .empty-retraction-card {
+    background: var(--surface-alt, #161B26);
+    border: 1px solid var(--border, #333741);
+    border-left: 4px solid #16a34a;
+    border-radius: 0.75rem;
+    padding: 2rem 1.75rem;
+    margin-bottom: 2rem;
+  }
+
+  /* Details Panel */
+  .details-panel {
+    background: var(--surface-alt, #161B26);
+    border: 1px solid var(--border, #333741);
+    border-radius: 0.75rem;
+    padding: 1.25rem;
+    max-height: 600px;
+    overflow-y: auto;
+    color: var(--text-primary, #F9FAFB);
+  }
+  .details-panel-header {
+    border-bottom: 1px solid var(--border, #333741);
+    padding-bottom: 0.75rem;
+    margin-bottom: 1rem;
+  }
+  .verdict-tag {
+    display: inline-block;
+    padding: 0.25rem 0.65rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: #ffffff;
+    margin-bottom: 0.5rem;
+  }
+  .meta-list {
+    font-size: 0.8125rem;
+    color: var(--text-secondary, #CECFD2);
+    display: grid;
+    gap: 0.3rem;
+    margin-bottom: 0.9rem;
+  }
+  .meta-list strong {
+    color: var(--text-primary, #F9FAFB);
+  }
+  .card-section {
+    border-radius: 0.5rem;
+    padding: 0.75rem;
+    margin-bottom: 0.85rem;
+    border-left: 4px solid var(--border-strong, #94a3b8);
+    background: var(--surface, #0C111D);
+    color: var(--text-primary, #F9FAFB);
+  }
+  .card-section.sec-retraction {
+    border-left-color: #dc2626;
+    background: rgba(220, 38, 38, 0.12);
+  }
+  .card-section.sec-verification {
+    border-left-color: #2563eb;
+    background: rgba(37, 99, 235, 0.12);
+  }
+  .card-section.sec-connection {
+    border-left-color: #7c3aed;
+    background: rgba(124, 58, 237, 0.12);
+  }
+  .card-section-title {
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 0.35rem;
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    color: var(--text-primary, #F9FAFB);
+  }
+  .card-section-content {
+    font-size: 0.85rem;
+    line-height: 1.45;
+    color: var(--text-primary, #F9FAFB);
+  }
+
+  /* Accessible Fallback Table */
+  .graph-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+    background: var(--surface-alt, #161B26);
+    border: 1px solid var(--border, #333741);
+    border-radius: 0.5rem;
+    overflow: hidden;
+    margin-top: 1rem;
+  }
+  .graph-table th, .graph-table td {
+    padding: 0.65rem 0.85rem;
+    border-bottom: 1px solid var(--border, #333741);
+    text-align: left;
+    vertical-align: top;
+  }
+  .graph-table th {
+    background: var(--surface, #0C111D);
+    font-weight: 600;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary, #CECFD2);
+  }
+</style>
+
+<link rel="preload" href="{{ url_for('static', filename='js/cytoscape.min.js') }}" as="script">
+<script src="{{ url_for('static', filename='js/cytoscape.min.js') }}"></script>
+{% endblock %}
+
+{% block content %}
+{% set pid = graph.report_public_id if graph else chain.report_public_id %}
+<nav aria-label="Breadcrumb" style="margin-bottom: 1rem; font-size: 0.875rem; display: flex; gap: 1.25rem; flex-wrap: wrap;">
+  <a href="{{ url_for('reports.view', public_id=pid) }}">&larr; Back to the report</a>
+  {% if graph and not graph.summary.is_submission_graph %}
+    <a href="{{ url_for('reports.graph', public_id=pid) }}">View Full Submission Retraction Graph &rarr;</a>
+  {% endif %}
+</nav>
+
+{% set header_verdict = graph.item_verdict if graph else (chain.verdict if chain else 'SUBMITTED') %}
+{% set verdict_colors = {'SUBMITTED': '#0284c7', 'RETRACTED': '#dc2626', 'CHAIN_RISK': '#7c3aed', 'CONCERN': '#ea580c', 'VENUE_FLAG': '#2563eb', 'CLEAN': '#16a34a', 'UNVERIFIABLE': '#ca8a04'} %}
+<header class="graph-page-header">
+  <p style="color: var(--text-secondary, #CECFD2); font-size: 0.875rem; margin: 0 0 0.25rem;">
+    {% if is_sub_graph %}
+      Submission Integrity Graph
+    {% else %}
+      Reference {{ graph.seq if graph else chain.seq }}
+    {% endif %}
+    · <span class="verdict-tag" style="background: {{ verdict_colors.get(header_verdict, '#0284c7') }};">
+        {{ 'NO RETRACTIONS FOUND' if (graph and graph.summary.retracted_references_found == 0) else header_verdict }}
+      </span>
+  </p>
+  <h1 style="margin: 0 0 0.45rem; font-size: 1.75rem;">Explainable Retraction Integrity Graph</h1>
+  <p style="color: var(--text-secondary, #CECFD2); margin: 0; font-size: 1rem;">
+    {{ ref_name }}
+  </p>
+</header>
+
+{# --- 1. FOCUSED RETRACTION SUMMARY CARDS --- #}
+<section class="graph-summary-card" aria-label="Retraction Summary Cards">
+  <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 0.5rem;">
+    <h2 style="font-size: 1rem; margin: 0; font-weight: 600;">Retraction Exposure Summary</h2>
+    <span id="metric-coverage" style="font-size: 0.8125rem; color: var(--text-secondary, #CECFD2);">
+      {{ graph.summary.data_coverage if graph else "No retracted references were identified in this submission." }}{% if graph and graph.summary.last_verified %} · Verified: {{ graph.summary.last_verified }}{% endif %}
+    </span>
+  </div>
+
+  <div class="graph-metrics-grid">
+    <div class="metric-box">
+      <span class="metric-num retracted" id="metric-retracted-found">{{ graph.summary.retracted_references_found if graph else 0 }}</span>
+      <span class="metric-label">Retracted references found</span>
+    </div>
+    <div class="metric-box">
+      <span class="metric-num retracted" id="metric-direct-retracted">{{ graph.summary.directly_cited_retracted if graph else 0 }}</span>
+      <span class="metric-label">Directly cited retracted papers</span>
+    </div>
+    <div class="metric-box">
+      <span class="metric-num chain-risk" id="metric-indirect-retracted">{{ graph.summary.indirectly_connected_retracted if graph else 0 }}</span>
+      <span class="metric-label">Indirectly connected retracted papers</span>
+    </div>
+    <div class="metric-box">
+      <span class="metric-num submitted" id="metric-connections-count">{{ graph.summary.connections_count if graph else 0 }}</span>
+      <span class="metric-label">Citation path links</span>
+    </div>
+  </div>
+</section>
+
+<div id="graph-provider-warning" class="graph-error-banner" style="{% if not (graph and graph.summary.provider_errors) %}display: none;{% endif %}" role="status">
+  {% if graph and graph.summary.provider_errors %}
+    <strong>Provider notice:</strong>
+    {% for pe in graph.summary.provider_errors %}
+      {{ pe.provider }} ({{ pe.direction }}): {{ pe.reason }}{% if not loop.last %}; {% endif %}
+    {% endfor %}
+  {% endif %}
+</div>
+
+{% if graph and graph.nodes and graph.summary.retracted_references_found > 0 %}
+{# --- 2. FOCUSED STATUS LEGEND --- #}
+<div class="graph-legend-bar" role="region" aria-label="Status Legend">
+  <strong style="margin-right: 0.35rem;">Legend:</strong>
+  <span class="legend-item"><span class="legend-color-dot" style="background: #0284c7;"></span><strong>Submitted Paper</strong> (Level 0 root)</span>
+  <span class="legend-item"><span class="legend-color-dot" style="background: #dc2626;"></span><strong>Retracted Paper</strong> (confirmed retraction)</span>
+  <span class="legend-item"><span class="legend-color-dot" style="background: #7c3aed;"></span><strong>Connecting Paper</strong> (cites retracted work — not retracted)</span>
+  <span class="legend-item">
+    <span style="display:inline-block;width:18px;border-top:2.5px solid #dc2626;vertical-align:middle;"></span>
+    <strong>Path to Retraction</strong>
+  </span>
+</div>
+
+{# --- 3. STREAMLINED TOOLBAR (NO CLUTTER FILTERS OR DEPTH CONTROLS) --- #}
+<div class="graph-toolbar" role="toolbar" aria-label="Graph Controls">
+  <div class="toolbar-group">
+    <strong>View:</strong>
+    <button type="button" class="toolbar-btn active" id="btn-view-network" onclick="switchView('network')">Interactive Graph</button>
+    <button type="button" class="toolbar-btn" id="btn-view-table" onclick="switchView('table')">Tabular Fallback</button>
+  </div>
+
+  <div class="toolbar-group">
+    <button type="button" class="toolbar-btn" onclick="zoomIn()" title="Zoom In">+</button>
+    <button type="button" class="toolbar-btn" onclick="zoomOut()" title="Zoom Out">&minus;</button>
+    <button type="button" class="toolbar-btn" onclick="fitGraph()" title="Fit View">Fit</button>
+    <button type="button" class="toolbar-btn" onclick="downloadPng()" title="Download Graph PNG">&darr; Export PNG</button>
+  </div>
+</div>
+
+{# --- VIEW 1: INTERACTIVE CYTOSCAPE NETWORK & NODE DETAILS PANEL --- #}
+<div id="view-network-container">
+  <div class="graph-workspace">
+    <div class="canvas-container">
+      <div id="cy" role="application" aria-label="Retraction Citation Paths Graph"></div>
+      <div class="canvas-overlay-hint">
+        Click any retracted or connecting node to inspect full metadata, retraction notice, and citation path.
+      </div>
+    </div>
+
+    <aside class="details-panel" id="details-panel" aria-live="polite">
+      <div class="details-panel-header">
+        <span class="verdict-tag" id="panel-verdict-tag" style="background: #dc2626;">RETRACTED</span>
+        <h3 id="panel-title" style="margin: 0.25rem 0 0.5rem; font-size: 1.1rem; font-weight: 700;">
+          Select a node to inspect
+        </h3>
+        <p id="panel-doi-container" style="margin: 0; font-size: 0.8125rem; color: var(--text-secondary, #CECFD2);">
+          DOI: <a id="panel-doi-link" href="#" target="_blank" rel="noopener">—</a>
+        </p>
+      </div>
+
+      <div class="meta-list">
+        <div><strong>Authors:</strong> <span id="panel-authors">—</span></div>
+        <div><strong>Publication Year:</strong> <span id="panel-year">—</span></div>
+        <div><strong>Journal / Conference:</strong> <span id="panel-venue">—</span></div>
+        <div><strong>Retraction Status:</strong> <span id="panel-retraction-status">—</span></div>
+        <div><strong>Retraction Date:</strong> <span id="panel-retraction-date">—</span></div>
+        <div><strong>Path Level:</strong> <span id="panel-level">—</span></div>
+      </div>
+
+      <div class="card-section sec-retraction">
+        <div class="card-section-title">&bull; Retraction Reason &amp; Notice</div>
+        <div class="card-section-content" id="panel-retraction-reason">—</div>
+        <div id="panel-notice-link-wrap" style="margin-top: 0.45rem; font-size: 0.78rem; display: none;">
+          <strong>Retraction Notice URL:</strong>
+          <a id="panel-notice-link" href="#" target="_blank" rel="noopener">View Retraction Notice &rarr;</a>
+        </div>
+      </div>
+
+      <div class="card-section sec-verification">
+        <div class="card-section-title">&bull; Why Flagged &amp; Verification Sources</div>
+        <div class="card-section-content" id="panel-verification-reason">—</div>
+        <div style="margin-top: 0.45rem; font-size: 0.78rem; color: #93c5fd;">
+          <strong>Verification Sources:</strong> <span id="panel-sources">—</span>
+        </div>
+      </div>
+
+      <div class="card-section sec-connection">
+        <div class="card-section-title">&bull; Citation Relationship Path</div>
+        <div class="card-section-content" id="panel-citation-connection">—</div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+{# --- VIEW 2: TABULAR FALLBACK --- #}
+<div id="view-table-container" style="display: none; margin-bottom: 2rem;">
+  <h2>Retracted Papers &amp; Connecting Citation Paths</h2>
+  <table class="graph-table" aria-label="Retracted papers and citation paths table">
+    <thead>
+      <tr>
+        <th scope="col">Role / Level</th>
+        <th scope="col">Status</th>
+        <th scope="col">Paper Title &amp; DOI</th>
+        <th scope="col">Authors, Year &amp; Venue</th>
+        <th scope="col">Retraction Date &amp; Reason</th>
+        <th scope="col">Sources &amp; Path</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for n in graph.nodes|sort(attribute='depth') %}
+      <tr>
+        <td><strong>{{ n.level_label }}</strong></td>
+        <td><span class="verdict-tag" style="background: {{ n.color }};">{{ n.verdict }}</span></td>
+        <td>
+          <strong>{{ n.title }}</strong><br>
+          {% if n.doi %}
+            <a href="https://doi.org/{{ n.doi }}" target="_blank" rel="noopener">{{ n.doi }}</a>
+          {% else %}
+            <span style="color: var(--text-secondary, #94a3b8);">(DOI not recorded)</span>
+          {% endif %}
+        </td>
+        <td>
+          <small>{{ n.authors }}</small><br>
+          <small style="color: var(--text-secondary, #94a3b8);">{{ n.pub_year or '—' }} · {{ n.venue or '—' }}</small>
+        </td>
+        <td>
+          {% if n.is_retracted %}
+            <span style="color: #f87171; font-weight: 600;">{{ n.retraction_date or 'Date unrecorded' }}</span><br>
+            <small>{{ n.retraction_reason }}</small>
+            {% if n.notice_url %}
+              <br><small><a href="{{ n.notice_url }}" target="_blank" rel="noopener">Notice: {{ n.notice_doi }}</a></small>
+            {% endif %}
+          {% else %}
+            <small style="color: var(--text-secondary, #94a3b8);">{{ n.retraction_reason }}</small>
+          {% endif %}
+        </td>
+        <td>
+          <small><strong>Sources:</strong> {{ n.sources_consulted|join(', ') }}</small><br>
+          <small>{{ n.connection_explanation }}</small>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% else %}
+{# --- EMPTY STATE WHEN NO RETRACTED REFERENCES ARE FOUND --- #}
+<div class="empty-retraction-card" role="status">
+  <h2 style="margin: 0 0 0.5rem; font-size: 1.25rem; color: #4ade80;">
+    No retracted references were identified in this submission.
+  </h2>
+  {% if graph and graph.summary.unavailable_metadata_count > 0 %}
+    <p style="margin: 0; font-size: 0.9rem; color: var(--text-secondary, #CECFD2);">
+      Note: {{ graph.summary.unavailable_metadata_count }} submitted reference(s) had unavailable retraction
+      or citation metadata and could not be checked across upstream paths; unverified works are never marked clean or retracted.
+    </p>
+  {% else %}
+    <p style="margin: 0; font-size: 0.9rem; color: var(--text-secondary, #CECFD2);">
+      None of the verified references in this submission are confirmed retracted or connected to confirmed retracted works.
+    </p>
+  {% endif %}
+</div>
+{% endif %}
+
+<script>
+  let cy = null;
+  let currentGraphData = {{ graph_json|safe }};
+
+  function computeBranchPositions(nodes, edges) {
+    const groups = new Map();
+    for (const n of nodes) {
+      const d = (n.data && n.data.depth != null) ? Number(n.data.depth) : 0;
+      if (!groups.has(d)) groups.set(d, []);
+      groups.get(d).push(n.data.id);
+    }
+
+    const sortedDepths = Array.from(groups.keys()).sort((a, b) => a - b);
+    const pos = {};
+    const maxPerRow = 8;
+    const xStep = 210;
+    const subRowStep = 115;
+    const layerGap = 170;
+    let curY = 0;
+
+    for (const d of sortedDepths) {
+      const ids = groups.get(d);
+      const rowCount = Math.ceil(ids.length / maxPerRow);
+      for (let r = 0; r < rowCount; r++) {
+        const slice = ids.slice(r * maxPerRow, (r + 1) * maxPerRow);
+        const totalW = (slice.length - 1) * xStep;
+        for (let i = 0; i < slice.length; i++) {
+          pos[slice[i]] = {
+            x: -totalW / 2 + i * xStep,
+            y: curY,
+          };
+        }
+        curY += subRowStep;
+      }
+      curY += (layerGap - subRowStep);
+    }
+    return pos;
+  }
+
+  function renderGraph(data) {
+    if (!data || !data.elements || !data.elements.nodes || data.elements.nodes.length === 0) {
+      return;
+    }
+    const container = document.getElementById('cy');
+    if (!container) return;
+
+    if (cy) {
+      cy.destroy();
+      cy = null;
+    }
+
+    const posMap = computeBranchPositions(data.elements.nodes, data.elements.edges || []);
+    cy = cytoscape({
+      container: container,
+      elements: data.elements,
+      style: [
+        {
+          selector: 'node',
+          style: {
+            'label': 'data(label)',
+            'background-color': 'data(color)',
+            'color': '#F1F5F9',
+            'text-outline-color': '#0C111D',
+            'text-outline-width': 2.5,
+            'font-size': '11px',
+            'font-family': 'system-ui, -apple-system, sans-serif',
+            'font-weight': '600',
+            'text-valign': 'bottom',
+            'text-margin-y': '7px',
+            'width': function(ele) { return ele.data('depth') === 0 ? 36 : (ele.data('is_retracted') ? 28 : 22); },
+            'height': function(ele) { return ele.data('depth') === 0 ? 36 : (ele.data('is_retracted') ? 28 : 22); },
+            'border-width': function(ele) { return ele.data('depth') === 0 ? 3.5 : (ele.data('is_retracted') ? 3 : 2); },
+            'border-color': function(ele) { return ele.data('depth') === 0 ? '#38bdf8' : (ele.data('is_retracted') ? '#fca5a5' : '#c4b5fd'); },
+            'text-wrap': 'ellipsis',
+            'text-max-width': '155px'
+          }
+        },
+        {
+          selector: 'edge',
+          style: {
+            'width': 2.2,
+            'line-color': '#94a3b8',
+            'target-arrow-color': '#94a3b8',
+            'target-arrow-shape': 'triangle',
+            'curve-style': 'bezier',
+            'arrow-scale': 1.25,
+            'opacity': 0.85
+          }
+        },
+        {
+          selector: 'edge[?to_retracted]',
+          style: {
+            'line-color': '#dc2626',
+            'target-arrow-color': '#dc2626',
+            'width': 2.8,
+            'opacity': 0.95
+          }
+        },
+        {
+          selector: '.highlighted',
+          style: {
+            'opacity': 1,
+            'border-width': 4.5,
+            'border-color': '#22D3EE',
+            'z-index': 999
+          }
+        },
+        {
+          selector: '.edge-highlighted',
+          style: {
+            'width': 3.8,
+            'opacity': 1,
+            'z-index': 998
+          }
+        },
+        {
+          selector: '.dimmed',
+          style: {
+            'opacity': 0.2
+          }
+        }
+      ],
+      layout: {
+        name: 'preset',
+        positions: function(node) { return posMap[node.id()] || { x: 0, y: 0 }; },
+        padding: 45,
+        fit: true
+      }
+    });
+
+    cy.fit(45);
+
+    cy.on('tap', 'node', function(evt) {
+      selectNode(evt.target);
+    });
+
+    cy.on('tap', function(evt) {
+      if (evt.target === cy) {
+        resetHighlights();
+      }
+    });
+
+    // Prioritize showing the first confirmed RETRACTED paper in details on initial load
+    const firstRetracted = cy.nodes('node[?is_retracted]')[0];
+    const rootNode = cy.nodes('node[depth = 0]')[0] || cy.nodes()[0];
+    if (firstRetracted) {
+      selectNode(firstRetracted);
+    } else if (rootNode) {
+      selectNode(rootNode);
+    }
+  }
+
+  function selectNode(node) {
+    const d = node.data();
+
+    cy.elements().removeClass('highlighted edge-highlighted dimmed');
+    node.addClass('highlighted');
+    node.connectedEdges().addClass('edge-highlighted');
+    const connectedNodes = node.neighborhood().nodes();
+    connectedNodes.addClass('highlighted');
+    cy.elements().not(node).not(node.connectedEdges()).not(connectedNodes).addClass('dimmed');
+
+    document.getElementById('panel-verdict-tag').textContent = d.verdict;
+    document.getElementById('panel-verdict-tag').style.background = d.color;
+    document.getElementById('panel-title').textContent = d.title || `Paper ${d.paper_id}`;
+
+    const doiLink = document.getElementById('panel-doi-link');
+    if (d.doi) {
+      doiLink.textContent = d.doi;
+      doiLink.href = 'https://doi.org/' + d.doi;
+    } else {
+      doiLink.textContent = d.verdict === 'SUBMITTED' ? 'Submitted manuscript root' : 'None recorded';
+      doiLink.removeAttribute('href');
+    }
+
+    document.getElementById('panel-authors').textContent = d.authors || 'Unknown authors';
+    document.getElementById('panel-year').textContent = d.pub_year || 'Not recorded';
+    document.getElementById('panel-venue').textContent = d.venue || 'Not recorded';
+    document.getElementById('panel-retraction-status').textContent =
+      d.is_retracted ? (d.retraction_nature || 'RETRACTED (Confirmed)') :
+      (d.verdict === 'SUBMITTED' ? 'Submitted Paper (Evaluation Root)' : 'Not Retracted (Connecting Path Paper)');
+    document.getElementById('panel-retraction-date').textContent = d.retraction_date || (d.is_retracted ? 'Date not available' : 'N/A');
+    document.getElementById('panel-level').textContent = d.level_label || `Level ${d.depth}`;
+
+    document.getElementById('panel-retraction-reason').textContent = d.retraction_reason || 'Not applicable';
+    const noticeWrap = document.getElementById('panel-notice-link-wrap');
+    const noticeLink = document.getElementById('panel-notice-link');
+    if (d.notice_url && d.notice_doi) {
+      noticeLink.href = d.notice_url;
+      noticeLink.textContent = d.notice_url;
+      noticeWrap.style.display = 'block';
+    } else {
+      noticeWrap.style.display = 'none';
+    }
+
+    document.getElementById('panel-verification-reason').textContent = d.verification_explanation || '—';
+    document.getElementById('panel-sources').textContent =
+      (d.sources_consulted && d.sources_consulted.length) ? d.sources_consulted.join(', ') : 'Local database';
+
+    const edgeSources = Array.from(new Set(
+      node.connectedEdges().map(e => e.data('citation_source')).filter(Boolean)
+    ));
+    const srcNote = edgeSources.length ? ` (Citation link source: ${edgeSources.join(', ')})` : '';
+    document.getElementById('panel-citation-connection').textContent = (d.connection_explanation || '—') + srcNote;
+  }
+
+  function resetHighlights() {
+    if (cy) {
+      cy.elements().removeClass('highlighted edge-highlighted dimmed');
+    }
+  }
+
+  function zoomIn() {
+    if (cy) cy.zoom(cy.zoom() * 1.25);
+  }
+
+  function zoomOut() {
+    if (cy) cy.zoom(cy.zoom() * 0.8);
+  }
+
+  function fitGraph() {
+    if (cy) {
+      resetHighlights();
+      cy.resize();
+      cy.fit(45);
+    }
+  }
+
+  function downloadPng() {
+    if (!cy) return;
+    const data = currentGraphData || {};
+    const meta = data.metadata || {};
+    const png64 = cy.png({ bg: '#0C111D', scale: 2, full: true });
+    const a = document.createElement('a');
+    a.href = png64;
+    a.download = `retraction_graph_${meta.report_public_id || 'export'}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  function switchView(mode) {
+    const netEl = document.getElementById('view-network-container');
+    const tblEl = document.getElementById('view-table-container');
+    if (netEl) netEl.style.display = (mode === 'network') ? 'block' : 'none';
+    if (tblEl) tblEl.style.display = (mode === 'table') ? 'block' : 'none';
+
+    const btnNet = document.getElementById('btn-view-network');
+    const btnTbl = document.getElementById('btn-view-table');
+    if (btnNet) btnNet.classList.toggle('active', mode === 'network');
+    if (btnTbl) btnTbl.classList.toggle('active', mode === 'table');
+
+    if (mode === 'network' && cy) {
+      setTimeout(() => { cy.resize(); cy.fit(45); }, 50);
+    }
+  }
+
+  let resizeTimer = null;
+  function refitCytoscape() {
+    if (cy) {
+      cy.resize();
+      cy.fit(45);
+    }
+  }
+  window.addEventListener('resize', function() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(refitCytoscape, 120);
+  });
+
+  document.addEventListener('DOMContentLoaded', function() {
+    renderGraph(currentGraphData);
+    const cyEl = document.getElementById('cy');
+    if (cyEl && typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(function() {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(refitCytoscape, 120);
+      });
+      ro.observe(cyEl);
+    }
+  });
+</script>
+{% endblock %}

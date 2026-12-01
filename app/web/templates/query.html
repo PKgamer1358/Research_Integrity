@@ -1,0 +1,235 @@
+{% extends "base.html" %}
+{% block title %}Query console — Research Integrity Checker{% endblock %}
+
+{% block content %}
+<section class="section">
+  <div class="container">
+
+    <p class="eyebrow">Dynamic SQL</p>
+    <h1>Query console</h1>
+    <p class="lead prose" style="margin-top: var(--space-3)">
+      Ask a question in plain English. The generated SQL is shown
+      <strong>with its parameters listed separately</strong> — so you can see
+      exactly what was run, and see that nothing you typed became part of the
+      query.
+    </p>
+
+    <form method="post" class="stack" style="margin-top: var(--space-8)">
+        {# T9. Checked by the app-wide hook in app/web/security.py, which
+           denies by default — this field is what makes the form pass. #}
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="field">
+        <span class="field__label" for="question">Your question</span>
+        <input class="input" type="text" id="question" name="question"
+               value="{{ question }}"
+               placeholder="how many retracted papers"
+               autocomplete="off" autofocus>
+      </label>
+      <div class="row">
+        <button class="btn btn--primary" type="submit">Run query</button>
+        <span class="subtle" style="font-size: var(--text-sm)">
+          Read-only connection · results capped at 25 rows
+        </span>
+      </div>
+    </form>
+
+    {# Examples. The last one is an injection payload deliberately — showing it
+       handled is more convincing than asserting it would be. #}
+    <div style="margin-top: var(--space-6)">
+      <p class="field__label">Try one</p>
+      <div class="row" style="gap: var(--space-2)">
+        {% for example in examples %}
+          <a class="btn btn--secondary btn--sm"
+             href="{{ url_for('query.console', q=example) }}">
+            <code style="font-size: inherit">{{ example }}</code>
+          </a>
+        {% endfor %}
+      </div>
+    </div>
+
+    {% if error %}
+      <div class="banner banner--warning" style="margin-top: var(--space-8)">
+        <span class="banner__icon" aria-hidden="true">!</span>
+        <div>
+          <strong>Not understood.</strong>
+          <p style="margin-top: var(--space-1)">{{ error }}</p>
+          <p class="subtle" style="margin-top: var(--space-2); font-size: var(--text-sm)">
+            The parser refuses to guess. Rather than run something you did not
+            ask for and present it as an answer, it says so.
+          </p>
+        </div>
+      </div>
+    {% endif %}
+
+    {% if payload %}
+      {% set q = payload.query %}
+      {% set r = payload.result %}
+
+      {# -- Unrecognised terms, surfaced not swallowed ------------------- #}
+      {% if q.unrecognised_terms %}
+        <div class="banner banner--neutral" style="margin-top: var(--space-8)">
+          <span class="banner__icon" aria-hidden="true">?</span>
+          <div>
+            <strong>Some terms were not understood and were ignored:</strong>
+            {% for term in q.unrecognised_terms %}
+              <code>{{ term }}</code>{% if not loop.last %}, {% endif %}
+            {% endfor %}
+            <p class="subtle" style="margin-top: var(--space-2); font-size: var(--text-sm)">
+              They had no effect on the query below. Nothing was guessed.
+            </p>
+          </div>
+        </div>
+      {% endif %}
+
+      <div style="margin-top: var(--space-8)" class="stack-lg">
+
+        <div>
+          <h2>What this does</h2>
+          <p class="muted" style="margin-top: var(--space-3)">{{ q.explanation }}</p>
+        </div>
+
+        {# ============================================================
+           THE point of this page. SQL and parameters in two separate
+           blocks (docs/07 §4) — never pre-joined into one string.
+
+           If you typed an injection payload, you will find it below in
+           the PARAMETERS list, as a quoted string, and nowhere in the
+           query text. That is parameterisation, visible.
+           ============================================================ #}
+        <div class="grid-2" style="align-items: start">
+          <div>
+            <h3>Generated SQL</h3>
+            <p class="subtle" style="font-size: var(--text-sm); margin: var(--space-2) 0">
+              Every identifier here comes from a hard-coded allowlist. Nothing
+              you typed appears in this text.
+            </p>
+            <pre class="code-block">{{ q.sql }}</pre>
+          </div>
+
+          <div>
+            <h3>Bound parameters</h3>
+            <p class="subtle" style="font-size: var(--text-sm); margin: var(--space-2) 0">
+              Everything you typed arrives here instead — as data, passed
+              separately to the database.
+            </p>
+            {% if q.parameters %}
+              <div class="params">
+                {% for param in q.parameters %}
+                  <div class="param">
+                    <span class="param__index">{{ loop.index }}</span>
+                    <span class="param__value">{{ param|string }}</span>
+                  </div>
+                {% endfor %}
+              </div>
+            {% else %}
+              <p class="subtle">No parameters.</p>
+            {% endif %}
+          </div>
+        </div>
+
+        {# -- Results ------------------------------------------------- #}
+        <div>
+          <div class="row row--between">
+            <h2>Results</h2>
+            <span class="subtle nums" style="font-size: var(--text-sm)">
+              {{ r.row_count }} row{{ '' if r.row_count == 1 else 's' }}
+              · {{ r.elapsed_ms }} ms
+            </span>
+          </div>
+
+          {% if r.truncated %}
+            {# A truncated answer presented as complete is a lie by omission —
+               the same rule that makes PARTIAL reports label themselves. #}
+            <div class="banner banner--neutral" style="margin-top: var(--space-3)">
+              <span class="banner__icon" aria-hidden="true">&hellip;</span>
+              <div>
+                Showing the first {{ r.row_count }} rows. There may be more —
+                the row limit is enforced server-side and cannot be raised from
+                this page.
+              </div>
+            </div>
+          {% endif %}
+
+          {% if r.rows %}
+            <div class="table-wrap" style="margin-top: var(--space-4)">
+              <table class="table">
+                <thead>
+                  <tr>
+                    {% for column in r.columns %}<th scope="col">{{ column }}</th>{% endfor %}
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for row in r.rows %}
+                    <tr>
+                      {% for cell in row %}
+                        <td {% if cell is number %}class="nums"{% endif %}>
+                          {% if cell is none %}
+                            <span class="subtle">—</span>
+                          {% else %}
+                            {{ cell }}
+                          {% endif %}
+                        </td>
+                      {% endfor %}
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          {% else %}
+            <p class="muted" style="margin-top: var(--space-4)">
+              No rows matched. That is an answer, not an error.
+            </p>
+          {% endif %}
+        </div>
+      </div>
+    {% endif %}
+
+    {# -- How this is kept safe ---------------------------------------- #}
+    <div class="card" style="margin-top: var(--space-16); background: var(--surface-alt)">
+      <h2>How this console is kept safe</h2>
+      <p class="muted" style="margin-top: var(--space-3)">
+        Building SQL from user input is the riskiest thing this application does,
+        so it is protected by three layers that do not depend on one another.
+      </p>
+      <div class="grid-2" style="margin-top: var(--space-6)">
+        <div>
+          <h3>1 · Identifier allowlist</h3>
+          <p class="muted" style="font-size: var(--text-sm); margin-top: var(--space-2)">
+            MySQL cannot bind a table or column name — there is no placeholder
+            for one. So identifiers are chosen from a fixed, hard-coded list.
+            Your input selects which allowlisted column to use; it can never
+            supply one.
+          </p>
+        </div>
+        <div>
+          <h3>2 · Bound parameters</h3>
+          <p class="muted" style="font-size: var(--text-sm); margin-top: var(--space-2)">
+            Every value you type is passed to the database separately from the
+            query text, so it is never parsed as SQL. The two blocks above are
+            that separation, shown rather than claimed.
+          </p>
+        </div>
+        <div>
+          <h3>3 · Read-only privileges</h3>
+          <p class="muted" style="font-size: var(--text-sm); margin-top: var(--space-2)">
+            This page runs as a database user that cannot write anything, and
+            cannot read a single user record. Even if layers 1 and 2 failed
+            completely, nothing here could modify data or reach personal
+            information.
+          </p>
+        </div>
+        <div>
+          <h3>And a tripwire</h3>
+          <p class="muted" style="font-size: var(--text-sm); margin-top: var(--space-2)">
+            Before execution, the generated statement is checked to be a single
+            <code>SELECT</code> with no write keywords. If that ever fails it
+            means our own query builder has a bug — so it refuses and logs
+            rather than running.
+          </p>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</section>
+{% endblock %}

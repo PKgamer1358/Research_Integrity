@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}No reports yet — Research Integrity Checker{% endblock %}
+
+{# docs/08 §10 requires the empty state be designed, not left to a 404. #}
+
+{% block content %}
+<section class="section">
+  <div class="container">
+    <div class="prose">
+      <h1>No reports yet</h1>
+      <p class="lead" style="margin-top: var(--space-3)">
+        Nothing has been checked on this instance. Paste a reference list to
+        generate the first report, or seed the demo report to see the full
+        output.
+      </p>
+      <div class="row" style="margin-top: var(--space-6)">
+        <a class="btn btn--primary" href="{{ url_for('public.check') }}">
+          Check references
+        </a>
+        <a class="btn btn--secondary" href="{{ url_for('query.console') }}">
+          Query the corpus instead
+        </a>
+      </div>
+
+      <div class="card" style="margin-top: var(--space-12); background: var(--surface-alt)">
+        <h3>Seeding the demo report</h3>
+        <p class="muted" style="margin-top: var(--space-3); font-size: var(--text-sm)">
+          It builds a report from real papers already in the corpus &mdash; some
+          genuinely retracted, some under expression of concern, one reinstated,
+          and some unmatchable &mdash; so every verdict card has real data behind
+          it rather than placeholder text.
+        </p>
+        <pre class="code-block" style="margin-top: var(--space-4)">python scripts/seed_demo_report.py</pre>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

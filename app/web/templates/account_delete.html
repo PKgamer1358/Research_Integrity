@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Delete your account · Research Integrity Checker{% endblock %}
+
+{% block content %}
+<section class="section">
+  <div class="container">
+    <div class="auth-card" style="max-width: 34rem">
+      <nav aria-label="Breadcrumb" style="margin-bottom: var(--space-4); font-size: var(--text-sm)">
+        <a href="{{ url_for('account.view') }}">&larr; Back to your account</a>
+      </nav>
+
+      <div class="danger-zone">
+        <h1 style="font-size: var(--text-2xl); margin-top: 0">Delete your account</h1>
+
+        {% if error %}
+          <p class="form-error" role="alert">{{ error }}</p>
+        {% endif %}
+
+        {#
+          COUNTED, NOT DESCRIBED. "This cannot be undone" is easy to click
+          past; a specific number is not, and it is also how someone notices
+          they are signed in as the wrong account.
+        #}
+        <p>This will permanently delete:</p>
+        <ul>
+          <li><strong>{{ deletion.submissions }}</strong>
+            submission{{ '' if deletion.submissions == 1 else 's' }}</li>
+          <li><strong>{{ deletion.reports }}</strong>
+            integrity report{{ '' if deletion.reports == 1 else 's' }}</li>
+          <li><strong>{{ deletion.references }}</strong>
+            stored reference{{ '' if deletion.references == 1 else 's' }}</li>
+          <li><strong>{{ deletion.sessions }}</strong>
+            signed-in session{{ '' if deletion.sessions == 1 else 's' }}</li>
+          <li>your email address and password</li>
+        </ul>
+
+        <p class="subtle" style="font-size: var(--text-sm)">
+          Security audit entries are kept with your identity removed. The law
+          requires both that you can erase your data and that security logs
+          are retained for at least a year; de-identifying the entry satisfies
+          both.
+        </p>
+
+        <p style="margin: var(--space-4) 0">
+          <a href="{{ url_for('account.export_json') }}">
+            Download your data first &rarr;
+          </a>
+        </p>
+
+        <form method="post" action="{{ url_for('account.delete') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+          {#
+            Two independent deliberate acts. The password alone can be
+            supplied by a browser's autofill without the user reading
+            anything on this page, so a typed confirmation is required too.
+          #}
+          <label class="field">
+            <span class="field__label">Your password</span>
+            <input class="field__input" type="password" name="password"
+                   required autocomplete="current-password">
+            <span class="field__hint">
+              Required even though you are signed in, so that a stolen session
+              cannot delete your work.
+            </span>
+          </label>
+
+          <label class="field">
+            <span class="field__label">Type <code>DELETE</code> to confirm</span>
+            <input class="field__input" type="text" name="confirm" required
+                   autocomplete="off" spellcheck="false"
+                   pattern="[Dd][Ee][Ll][Ee][Tt][Ee]">
+          </label>
+
+          <div class="row" style="gap: var(--space-3); flex-wrap: wrap">
+            <button type="submit" class="btn btn--danger">
+              Delete my account permanently
+            </button>
+            <a class="btn" href="{{ url_for('account.view') }}">Cancel</a>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

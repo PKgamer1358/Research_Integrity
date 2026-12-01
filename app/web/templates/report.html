@@ -1,0 +1,731 @@
+{% extends "base.html" %}
+{% block title %}Integrity report {{ report.public_id[:12] }} — Research Integrity Checker{% endblock %}
+
+{#
+  The report page. docs/08 §6 calls it "the product".
+
+  NO MOTION HERE, per docs/08 §7: "Motion on the report page itself" is on the
+  not-allowed list, because people are reading and making decisions on this
+  page. Nothing on it animates.
+
+  Triage filtering uses query parameters rather than JavaScript, so it works
+  with JS disabled (docs/08 §8). Items arrive already ordered worst-first from
+  SQL, so the default view puts problems at the top without any client help.
+#}
+
+{% macro depth_bars(item) %}
+  {% if item.has_chain_data %}
+    <div class="depth-bars">
+      {% for bar in item.depth_bars %}
+        {% if bar.has_data %}
+          <div class="depth-bar">
+            <span class="depth-bar__label">Depth {{ bar.depth }}</span>
+            <span class="depth-bar__track">
+              <span class="depth-bar__fill" style="width: {{ '%.1f'|format(bar.percent) }}%"></span>
+            </span>
+            <span class="depth-bar__count">
+              {{ bar.retracted }} of {{ bar.total }} retracted
+            </span>
+          </div>
+        {% endif %}
+      {% endfor %}
+    </div>
+  {% endif %}
+{% endmacro %}
+
+{#
+  The link through to the chain diagram (docs/08 §6.5's
+  "[ Show citation chain → ]"). Offered whenever the reference resolved to a
+  paper, not only on CHAIN_RISK cards: "nothing retracted in its chain" is a
+  result worth being able to look at, and the diagram is also where the
+  "we hold no citation data" case gets explained properly.
+#}
+{% macro chain_link(report, item) %}
+  {% if item.paper_id %}
+    <div style="margin-top: var(--space-3)">
+      <a class="btn-academic-sm"
+         href="{{ url_for('reports.chain', public_id=report.public_id, seq=item.seq) }}">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 4px;">
+          <circle cx="6" cy="6" r="3"></circle>
+          <circle cx="18" cy="18" r="3"></circle>
+          <circle cx="6" cy="18" r="3"></circle>
+          <path d="M8.5 7.5L15.5 16.5M6 9v6"></path>
+        </svg>
+        Explore Citation Network &rarr;
+      </a>
+    </div>
+  {% endif %}
+{% endmacro %}
+
+{% macro source_row(item) %}
+  {% if item.sources %}
+    <div class="sources">
+      {% for source in item.sources %}
+        <span class="source source--{{ source.css_class }}">
+          {% if source.url %}
+            <a href="{{ source.url }}" target="_blank" rel="noopener nofollow"
+               style="color: inherit; text-decoration: underline dotted" title="View record on {{ source.label }}">
+              <span class="source__name">{{ source.label }} &#8599;</span>
+            </a>
+          {% else %}
+            <span class="source__name">{{ source.label }}</span>
+          {% endif %}
+          <span class="source__state">{{ source.state }}</span>
+        </span>
+      {% endfor %}
+    </div>
+    {% if item.sources_consulted_count %}
+      <p class="field__hint" style="margin-top: var(--space-2); font-size: var(--text-xs); opacity: 0.85">
+        Consulted {{ item.sources_consulted_count }} source{{ '' if item.sources_consulted_count == 1 else 's' }}
+        {%- if item.checked_at %} &middot; Verified {{ item.checked_at[:19]|replace('T', ' ') }} UTC{% endif %}
+      </p>
+    {% endif %}
+    {% if item.disagreement %}
+      {# docs/08 §6.3: showing the disagreement turns it from an
+         embarrassment into a feature. Hiding it would be the less honest
+         choice, and §9 forbids it explicitly. #}
+      <p class="field__hint" style="margin-top: var(--space-2)">
+        <strong>Sources disagree.</strong> We report the more cautious result.
+        <a href="{{ url_for('public.how_it_works') }}#sources">Why</a>
+      </p>
+    {% endif %}
+    {% if item.degraded %}
+      <p class="field__hint" style="margin-top: var(--space-2)">
+        One or more sources could not be reached, so this verdict rests on fewer
+        than three. Shown above.
+      </p>
+    {% endif %}
+  {% endif %}
+{% endmacro %}
+
+{% block content %}
+<section class="section" style="padding-bottom: var(--space-8)">
+  <div class="container">
+
+    {# ================= Header — docs/08 §6.1 ================= #}
+    <div class="card">
+      <div class="row row--between" style="align-items: flex-start">
+        <div>
+          <p class="eyebrow">Integrity report</p>
+          <h1 style="font-size: var(--text-2xl); margin-top: var(--space-1)">
+            <span class="mono">{{ report.public_id[:16] }}</span>
+          </h1>
+          {% if report.document_title %}
+            <p class="subtle" style="font-size: var(--text-sm); margin-top: var(--space-1); max-width: 36rem">
+              {{ report.document_title }}
+            </p>
+          {% endif %}
+        </div>
+        <div style="text-align: right">
+          {% if report.created_at %}
+            <span class="subtle" style="font-size: var(--text-sm)">
+              Generated {{ report.created_at.strftime('%d %b %Y, %H:%M') }}
+            </span>
+          {% endif %}
+          <div class="header-cta-group">
+            <a href="{{ url_for('reports.export_pdf', public_id=report.public_id) }}"
+               class="btn-academic-primary js-export-download"
+               data-export-kind="PDF Report"
+               data-filename="RIC_Integrity_Report_{{ report.public_id }}.pdf"
+               style="font-size: var(--text-sm); padding: 0.5rem 1rem; gap: var(--space-2);">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              Download PDF Report
+            </a>
+            {% set items_with_paper = report.items|selectattr('paper_id')|list %}
+            <a href="{{ url_for('reports.graph', public_id=report.public_id) }}"
+               class="btn-academic-secondary"
+               style="font-size: var(--text-sm); padding: 0.5rem 1rem; gap: var(--space-2);">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="6" cy="6" r="3"></circle>
+                <circle cx="18" cy="18" r="3"></circle>
+                <circle cx="6" cy="18" r="3"></circle>
+                <path d="M8.5 7.5L15.5 16.5M6 9v6"></path>
+              </svg>
+              Explore Retraction Graph
+            </a>
+          </div>
+          <div class="export-links" style="margin-top: var(--space-2); font-size: var(--text-xs)">
+            <a href="#download-report-section">All export formats (PDF · CSV · Annotated · Print)</a>
+          </div>
+        </div>
+      </div>
+
+      {#
+        The score is ALWAYS shown with its breakdown and a link to the method.
+        docs/08 §6.1: "A naked number invites distrust; a number with its
+        components invites scrutiny, which is what you want."
+      #}
+      <div class="score" style="margin-top: var(--space-6)">
+        <div class="score__dial">
+          {% set circumference = 289.0 %}
+          <svg class="score__ring" viewBox="0 0 104 104" aria-hidden="true">
+            <circle cx="52" cy="52" r="46" fill="none"
+                    stroke="var(--surface-sunken)" stroke-width="8"/>
+            <circle cx="52" cy="52" r="46" fill="none"
+                    stroke="var(--verdict-{{ 'clean' if report.band_css == 'low'
+                                        else 'venue' if report.band_css == 'moderate'
+                                        else 'concern' if report.band_css == 'high'
+                                        else 'retracted' }})"
+                    stroke-width="8" stroke-linecap="round"
+                    stroke-dasharray="{{ circumference }}"
+                    stroke-dashoffset="{{ '%.1f'|format(circumference * (1 - report.score / 100.0)) }}"/>
+          </svg>
+          <span>
+            <span class="score__value">{{ report.score }}</span>
+            <span class="score__max">/100</span>
+          </span>
+        </div>
+
+        <div>
+          <div class="score__band score__band--{{ report.band_css }}">
+            {{ report.band|capitalize }} risk
+          </div>
+          <div class="score__breakdown">
+            {% set c = report.counts %}
+            {% set parts = [] %}
+            {% if c['RETRACTED'] %}{% set _ = parts.append(c['RETRACTED']|string + ' retracted') %}{% endif %}
+            {% if c['CONCERN'] %}{% set _ = parts.append(c['CONCERN']|string + ' under concern') %}{% endif %}
+            {% if c['VENUE_FLAG'] %}{% set _ = parts.append(c['VENUE_FLAG']|string + ' venue concern' + ('s' if c['VENUE_FLAG'] != 1 else '')) %}{% endif %}
+            {% if c['CHAIN_RISK'] %}{% set _ = parts.append(c['CHAIN_RISK']|string + ' citing retracted work') %}{% endif %}
+            {% if c['UNVERIFIABLE'] %}{% set _ = parts.append(c['UNVERIFIABLE']|string + ' could not be verified') %}{% endif %}
+            {% if c['NOT_APPLICABLE'] %}{% set _ = parts.append(c['NOT_APPLICABLE']|string + ' not applicable') %}{% endif %}
+            {% if c['CLEAN'] %}{% set _ = parts.append(c['CLEAN']|string + ' clean') %}{% endif %}
+            {{ parts|join(' · ') or 'No references' }}
+          </div>
+          <p style="margin-top: var(--space-3)">
+            <a href="{{ url_for('public.how_it_works') }}#score"
+               style="font-size: var(--text-sm)">How is this calculated?</a>
+          </p>
+        </div>
+      </div>
+
+      <div class="row" style="margin-top: var(--space-6); gap: var(--space-6);
+                              font-size: var(--text-sm); color: var(--text-secondary)">
+        <span>Scan depth: <strong>{{ report.max_depth_used }} level{{ '' if report.max_depth_used == 1 else 's' }}</strong></span>
+        <span>{{ "{:,}".format(report.papers_examined) }} papers examined</span>
+        <span>Method <strong>{{ report.method_version }}</strong></span>
+      </div>
+
+      {# ================= Distinct Verification & Citation Scope Counters ================= #}
+      <div class="citation-audit-grid" style="margin-top: var(--space-5); display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); padding: var(--space-4); background: var(--surface-sunken); border-radius: var(--radius-md); border: 1px solid var(--border)">
+        <div>
+          <span style="display: block; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); font-weight: 600">Direct Retraction Check</span>
+          <strong style="font-size: var(--text-lg); color: var(--text-primary)">{{ report.references_checked_count }} of {{ report.reference_count }}</strong>
+          <span style="display: block; font-size: var(--text-xs); color: var(--text-secondary); margin-top: 2px">references checked for retraction</span>
+        </div>
+        <div>
+          <span style="display: block; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); font-weight: 600">Citation Metadata</span>
+          <strong style="font-size: var(--text-lg); color: var(--text-primary)">{{ report.references_with_citation_data_count }} of {{ report.reference_count }}</strong>
+          <span style="display: block; font-size: var(--text-xs); color: var(--text-secondary); margin-top: 2px">references with citation metadata</span>
+        </div>
+        <div>
+          <span style="display: block; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); font-weight: 600">Citation Chains Examined</span>
+          <strong style="font-size: var(--text-lg); color: var(--text-primary)">{{ report.references_chains_examined_count }} of {{ report.reference_count }}</strong>
+          <span style="display: block; font-size: var(--text-xs); color: var(--text-secondary); margin-top: 2px">references whose chains were examined</span>
+        </div>
+      </div>
+    </div>
+
+    {# ================= Banners — docs/08 §10 ================= #}
+
+    {% if report.is_partial %}
+      {# docs/04 §4.3: a partial report presented as complete is a lie by
+         omission, so the banner is persistent rather than dismissible. #}
+      <div class="banner banner--warning" style="margin-top: var(--space-4)">
+        <span class="banner__icon" aria-hidden="true">!</span>
+        <div>
+          <strong>This report is incomplete.</strong>
+          <p style="margin-top: var(--space-2)">
+            The scan reached its node limit before finishing, so some citation
+            chains were not expanded. Verdicts shown are accurate; absence of a
+            chain finding does not mean there is none.
+          </p>
+        </div>
+      </div>
+    {% endif %}
+
+    {% if report.needs_recompute %}
+      <div class="banner banner--info" style="margin-top: var(--space-4)">
+        <span class="banner__icon" aria-hidden="true">&#9432;</span>
+        <div>
+          <strong>New retraction data affects this report.</strong>
+          <p style="margin-top: var(--space-2)">
+            A paper cited here has had a notice published since this report was
+            generated. The score below is the one computed at generation time.
+          </p>
+        </div>
+      </div>
+    {% endif %}
+
+    {# Freshness. docs/06 §6: beyond 7 days warrants an amber banner, because a
+       tool that quietly serves stale retraction data is worse than no tool. #}
+    {% if report.data_freshness_state == 'stale' %}
+      <div class="banner banner--warning" style="margin-top: var(--space-4)">
+        <span class="banner__icon" aria-hidden="true">!</span>
+        <div>
+          <strong>Retraction data is {{ report.data_age_days }} days old.</strong>
+          <p style="margin-top: var(--space-2)">
+            Retractions published in that window may not appear here.
+          </p>
+        </div>
+      </div>
+    {% elif report.data_asof %}
+      <p class="subtle" style="margin-top: var(--space-4); font-size: var(--text-sm)">
+        Retraction data current as of
+        <strong>{{ report.data_asof.strftime('%d %b %Y, %H:%M') }} UTC</strong>
+        {% if report.data_age_days is not none %}
+          · {{ report.data_age_days }} day{{ '' if report.data_age_days == 1 else 's' }} old
+        {% endif %}
+      </p>
+    {% endif %}
+
+    {% if report.all_clear %}
+      {# docs/08 §10: celebrate briefly, but still show what was checked. An
+         unqualified all-clear invites more trust than the data supports. #}
+      <div class="banner banner--info" style="margin-top: var(--space-4)">
+        <span class="banner__icon" aria-hidden="true">&#10003;</span>
+        <div>
+          <strong>No retraction evidence found across {{ report.reference_count }} references.</strong>
+          <p style="margin-top: var(--space-2)">
+            Direct verification confirmed that no retraction notices or expressions of concern are recorded
+            for these papers across checked sources.
+            {% if report.coverage_gap_count %}
+              Citation relationship data was unavailable for {{ report.coverage_gap_count }} of {{ report.reference_count }} references, so their own bibliographies could not be examined for indirect citation risk.
+            {% endif %}
+            Checked against data from
+            {{ report.data_asof.strftime('%d %b %Y') if report.data_asof else 'an unknown date' }}.
+          </p>
+        </div>
+      </div>
+    {% endif %}
+
+    {# ================= Download Your Integrity Report ================= #}
+    <div id="download-report-section" class="card download-report-card">
+      <div class="row row--between" style="align-items: center; gap: var(--space-3)">
+        <div>
+          <h2 style="font-size: var(--text-lg); margin: 0">Download Your Integrity Report</h2>
+          <p class="subtle" style="font-size: var(--text-sm); margin-top: var(--space-1)">
+            Export a formal verification record for journal submission, peer review, or manuscript revision.
+          </p>
+        </div>
+        <span class="mono subtle" style="font-size: var(--text-xs)">
+          Report ID: {{ report.public_id }}
+        </span>
+      </div>
+
+      <div id="export-feedback" class="download-feedback" role="status" aria-live="polite" style="display: none;"></div>
+
+      <div class="download-actions-grid">
+        <div class="download-action-item">
+          <a href="{{ url_for('reports.export_pdf', public_id=report.public_id) }}"
+             class="btn-academic-primary download-action-item__btn js-export-download"
+             data-export-kind="PDF Report"
+             data-filename="RIC_Integrity_Report_{{ report.public_id }}.pdf">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <path d="M12 18v-6"></path>
+              <path d="M9 15l3 3 3-3"></path>
+            </svg>
+            Download PDF Report
+          </a>
+          <p class="download-action-item__desc">
+            Formal document with risk score, verdict counts, retraction reasons, source evidence, and disclaimers.
+          </p>
+        </div>
+
+        <div class="download-action-item">
+          <a href="{{ url_for('reports.export_csv', public_id=report.public_id) }}"
+             class="btn-academic-secondary download-action-item__btn js-export-download"
+             data-export-kind="CSV Results"
+             data-filename="RIC_Integrity_Results_{{ report.public_id }}.csv">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="3" y1="9" x2="21" y2="9"></line>
+              <line x1="3" y1="15" x2="21" y2="15"></line>
+              <line x1="9" y1="9" x2="9" y2="21"></line>
+            </svg>
+            Download CSV Results
+          </a>
+          <p class="download-action-item__desc">
+            Structured spreadsheet table with authors, DOIs, confidence scores, retraction reasons, and diagnostics.
+          </p>
+        </div>
+
+        <div class="download-action-item">
+          <a href="{{ url_for('reports.export_annotated', public_id=report.public_id) }}"
+             class="btn-academic-secondary download-action-item__btn js-export-download"
+             data-export-kind="Annotated References"
+             data-filename="RIC_Annotated_References_{{ report.public_id }}.txt">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+            </svg>
+            Download Annotated References
+          </a>
+          <p class="download-action-item__desc">
+            Original reference list preserved verbatim with inline verdict flags and explanations.
+          </p>
+        </div>
+
+        <div class="download-action-item">
+          <button type="button"
+                  id="print-report-btn"
+                  class="btn-academic-secondary download-action-item__btn">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <polyline points="6 9 6 2 18 2 18 9"></polyline>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+              <rect x="6" y="14" width="12" height="8"></rect>
+            </svg>
+            Print Report
+          </button>
+          <p class="download-action-item__desc">
+            Open a clean, high-contrast printer layout or save directly through your browser print dialog.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+{# ================= Triage bar — docs/08 §6.2 ================= #}
+<section class="section" style="padding-block: 0">
+  <div class="container">
+    <div class="triage" role="group" aria-label="Filter references by verdict">
+      <a class="triage__btn" aria-pressed="{{ 'true' if not active_filter else 'false' }}"
+         href="{{ url_for('reports.view', public_id=report.public_id) }}">
+        All <span class="triage__count">{{ report.reference_count }}</span>
+      </a>
+      {% for v in verdict_legend %}
+        {% set n = report.counts.get(v.key, 0) %}
+        {% if n %}
+          <a class="triage__btn"
+             aria-pressed="{{ 'true' if active_filter == v.key else 'false' }}"
+             href="{{ url_for('reports.view', public_id=report.public_id, filter=v.key) }}">
+            <span class="chip chip--{{ v.key|lower }}" style="border: 0; padding: 0; background: none">
+              <span class="chip__icon" aria-hidden="true">{{ v.icon }}</span>
+            </span>
+            {{ v.label }} <span class="triage__count">{{ n }}</span>
+          </a>
+        {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+{# ================= Reference cards ================= #}
+<section class="section" style="padding-top: var(--space-6)">
+  <div class="container">
+
+    {% if not visible_items %}
+      <p class="muted">No references match that filter.</p>
+    {% endif %}
+
+    {% for item in visible_items %}
+      <article class="ref-card ref-card--{{ item.css_key }}">
+        <div class="ref-card__head">
+          <span class="chip chip--{{ item.css_key }}">
+            <span class="chip__icon" aria-hidden="true">{{ item.icon }}</span>
+            {{ item.headline }}
+          </span>
+          <span class="ref-card__seq">Reference {{ item.seq }}</span>
+        </div>
+
+        {# The citation. Comes from an uploaded manuscript, so it is untrusted
+           input — autoescaped, never |safe. #}
+        <div class="ref-card__citation">
+          {% if item.title %}
+            <strong>{{ item.title }}</strong>
+            {% if item.venue_name %}<br>{{ item.venue_name }}{% endif %}
+            {% if item.pub_year %}, {{ item.pub_year }}{% endif %}
+          {% else %}
+            <span class="mono" style="font-size: var(--text-xs)">{{ item.raw_reference }}</span>
+          {% endif %}
+        </div>
+
+        {% if item.doi %}
+          <div class="ref-card__doi">
+            <span>{{ item.doi }}</span>
+            <a href="https://doi.org/{{ item.doi }}" rel="noopener nofollow"
+               target="_blank" style="font-size: var(--text-xs)">open &#8599;</a>
+          </div>
+        {% endif %}
+
+        {# ---------- RETRACTED / CONCERN ---------- #}
+        {% if item.verdict in ('RETRACTED', 'CONCERN') and item.notices %}
+          <div class="ref-card__body">
+            {% for notice in item.notices[:2] %}
+              <p{% if not loop.first %} style="margin-top: var(--space-2)"{% endif %}>
+                <strong>{{ notice.nature }}</strong>
+                {% if notice.retraction_date %}
+                  &middot; {{ notice.retraction_date.strftime('%d %b %Y') }}
+                {% endif %}
+                {% if notice.reasons %}
+                  <br><span class="subtle">Reasons recorded:</span> {{ notice.reasons }}
+                {% endif %}
+                {% if notice.notice_doi %}
+                  <br><span class="subtle">Notice:</span>
+                  <span class="mono" style="font-size: var(--text-xs)">{{ notice.notice_doi }}</span>
+                {% endif %}
+              </p>
+            {% endfor %}
+            {{ source_row(item) }}
+            {{ chain_link(report, item) }}
+          </div>
+
+        {# ---------- VENUE_FLAG ---------- #}
+        {% elif item.verdict == 'VENUE_FLAG' %}
+          <div class="ref-card__body">
+            <p>
+              This paper is <strong>not retracted</strong>. Its venue
+              {% if item.venue_name %}&mdash; {{ item.venue_name }} &mdash;{% endif %}
+              is not listed in the external lists we check.
+            </p>
+            {% if item.listings %}
+              <p style="margin-top: var(--space-2)">
+                {% for listing in item.listings %}
+                  <span class="subtle">{{ listing.list_name|replace('_', '-') }}:</span>
+                  {{ listing.status|lower|replace('_', ' ') }}{% if not loop.last %} &middot; {% endif %}
+                {% endfor %}
+              </p>
+            {% endif %}
+            {# docs/08 §9 / DECISIONS.md G1: state the listing fact, never
+               imply the venue is predatory. That is an accusation we are not
+               in a position to support. #}
+            <p class="field__hint" style="margin-top: var(--space-2)">
+              Absence from a list is a listing fact, not a judgement about the
+              venue. Listings change and our copy may be out of date.
+            </p>
+            {{ source_row(item) }}
+          </div>
+
+        {# ---------- CHAIN_RISK — docs/08 §6.5 ---------- #}
+        {% elif item.verdict == 'CHAIN_RISK' %}
+          <div class="ref-card__body">
+            <p>
+              This paper is <strong>not retracted</strong>. But of the
+              {{ "{:,}".format(item.chain_nodes_total) }} papers reachable from
+              its own bibliography,
+              <strong>{{ item.chain_retracted_total }}</strong>
+              {{ 'has' if item.chain_retracted_total == 1 else 'have' }} been
+              retracted.
+            </p>
+            {{ depth_bars(item) }}
+            {{ source_row(item) }}
+            {{ chain_link(report, item) }}
+          </div>
+
+        {# ---------- UNVERIFIABLE — docs/08 §6.4, design most carefully ---------- #}
+        {% elif item.verdict == 'UNVERIFIABLE' %}
+          <div class="ref-card__body">
+            <p>
+              We could not confidently match this reference to a known
+              paper{% if not item.doi %} &mdash; no DOI was present in the
+              reference text{% endif %}.{% if item.confidence_percent is not none %}
+              The best match scored {{ item.confidence_percent }}% confidence,
+              below the {{ match_threshold_percent }}% we require before
+              asserting anything about a paper.{% endif %}
+            </p>
+
+            {#
+              NON-NEGOTIABLE, docs/08 §6.4. Without this sentence we imply an
+              accusation we cannot support.
+            #}
+            <p class="ref-card__disclaimer">
+              <strong>This does NOT mean the paper is retracted or invalid</strong>
+              &mdash; it means we could not check it. Please verify manually.
+            </p>
+
+            {# Also non-negotiable: without the list of what was tried, the user
+               cannot tell whether to trust the gap. #}
+            <p style="margin-top: var(--space-3)">
+              <span class="subtle">What we tried:</span>
+              {{ item.attempted|join(' · ') }}
+            </p>
+
+            {% if item.diagnostic_reason %}
+              <div class="banner banner--warning" style="margin-top: var(--space-3); padding: var(--space-2) var(--space-3); font-size: var(--text-sm)">
+                <strong>Reason:</strong> {{ item.diagnostic_reason }}
+              </div>
+            {% endif %}
+
+            {{ source_row(item) }}
+
+            {% if item.title or item.raw_reference %}
+              <p style="margin-top: var(--space-3)">
+                <a rel="noopener nofollow" target="_blank"
+                   href="https://search.crossref.org/?q={{ (item.title or item.raw_reference)|urlencode }}"
+                   style="font-size: var(--text-sm)">Search Crossref manually &#8599;</a>
+              </p>
+            {% endif %}
+          </div>
+
+        {# ---------- NOT_APPLICABLE ---------- #}
+        {% elif item.verdict == 'NOT_APPLICABLE' %}
+          <div class="ref-card__body">
+            <p>
+              This is recorded as a
+              <strong>{{ item.reference_type|replace('_', ' ') }}</strong>.
+              Books, standards, datasets and web pages are not retracted in the
+              way journal articles are, so this reference is not scored on that
+              axis.
+            </p>
+            <p class="field__hint" style="margin-top: var(--space-2)">
+              Distinct from &ldquo;could not verify&rdquo;: we identified this
+              reference, it is simply not the kind of work a retraction notice
+              applies to.
+            </p>
+          </div>
+
+        {# ---------- CLEAN ---------- #}
+        {% elif item.verdict == 'CLEAN' %}
+          <div class="ref-card__body">
+            <p>
+              Matched with
+              {% if item.confidence_percent is not none %}{{ item.confidence_percent }}% confidence{% else %}high confidence{% endif %}
+              &middot; {{ item.match_method_label }}.
+              No retraction notices or expressions of concern were found in checked sources under configured verification rules.
+            </p>
+            {{ source_row(item) }}
+
+            {% if not item.refs_data_available %}
+              {# The coverage distinction, surfaced per-item. 41% of real works
+                 have no citation data (data-inspection.md §10.1), and "no risky
+                 citations found" is a different claim from "we hold no citation
+                 data". #}
+              <p class="field__hint" style="margin-top: var(--space-2)">
+                Citation relationship data was unavailable for this paper, so its own bibliography
+                was not examined. Clean status confirms no direct retraction evidence was found for the work itself.
+              </p>
+            {% else %}
+              <p class="field__hint" style="margin-top: var(--space-2)">
+                Citation chain examined: {{ item.chain_nodes_total }} reachable citation node{{ '' if item.chain_nodes_total == 1 else 's' }} in chain.
+              </p>
+              {{ chain_link(report, item) }}
+            {% endif %}
+          </div>
+        {% endif %}
+
+        {% if item.notes %}
+          <details style="margin-top: var(--space-3)">
+            <summary style="cursor: pointer; font-size: var(--text-sm); color: var(--text-secondary)">
+              How this verdict was reached
+            </summary>
+            <ul style="margin-top: var(--space-2); font-size: var(--text-sm); color: var(--text-secondary)">
+              {% for note in item.notes %}<li>{{ note }}</li>{% endfor %}
+            </ul>
+          </details>
+        {% endif %}
+      </article>
+    {% endfor %}
+  </div>
+</section>
+
+{# ================= Coverage footer ================= #}
+{% if report.coverage_gap_count %}
+<section class="section" style="padding-top: 0">
+  <div class="container">
+    <div class="banner banner--neutral">
+      <span class="banner__icon" aria-hidden="true">&#9432;</span>
+      <div>
+        <strong>{{ report.missing_citation_explanation }}</strong>
+        <p style="margin-top: var(--space-2)">
+          Direct reference verification confirmed the retraction status of each cited paper itself.
+          However, because upstream citation relationship data was unavailable for these papers,
+          their own reference lists could not be examined for indirect citation-chain risks.
+          This is an absence of citation metadata in academic indexing databases, not an indication that the references were unverified.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+{% endif %}
+
+<script>
+  (function () {
+    var feedbackEl = document.getElementById('export-feedback');
+    var downloadLinks = document.querySelectorAll('.js-export-download');
+    var printBtn = document.getElementById('print-report-btn');
+    var activeDownload = false;
+
+    function showFeedback(kind, message) {
+      if (!feedbackEl) return;
+      feedbackEl.className = 'download-feedback download-feedback--' + kind;
+      feedbackEl.textContent = message;
+      feedbackEl.style.display = 'flex';
+    }
+
+    function parseFilename(disposition, fallbackName) {
+      if (!disposition) return fallbackName;
+      var match = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';\r\n]+)["']?/i);
+      if (match && match[1]) {
+        return decodeURIComponent(match[1]);
+      }
+      return fallbackName;
+    }
+
+    if (printBtn) {
+      printBtn.addEventListener('click', function () {
+        window.print();
+      });
+    }
+
+    downloadLinks.forEach(function (link) {
+      link.addEventListener('click', function (e) {
+        if (!window.fetch || !window.Blob || !window.URL) return;
+        e.preventDefault();
+        if (activeDownload) return;
+
+        activeDownload = true;
+        var url = link.getAttribute('href');
+        var kind = link.getAttribute('data-export-kind') || 'Report';
+        var fallbackName = link.getAttribute('data-filename') || 'RIC_Integrity_Report';
+        var originalHtml = link.innerHTML;
+
+        link.classList.add('is-loading');
+        link.setAttribute('aria-busy', 'true');
+        link.textContent = 'Generating ' + kind + '...';
+        showFeedback('loading', 'Preparing your ' + kind + ' download. Please wait...');
+
+        fetch(url, { credentials: 'same-origin' })
+          .then(function (resp) {
+            if (!resp.ok) {
+              if (resp.status === 404) {
+                throw new Error('This report could not be found or you do not have permission to export it.');
+              }
+              throw new Error('Could not generate ' + kind + ' (HTTP ' + resp.status + '). Please try again.');
+            }
+            var filename = parseFilename(resp.headers.get('Content-Disposition'), fallbackName);
+            return resp.blob().then(function (blob) {
+              return { blob: blob, filename: filename };
+            });
+          })
+          .then(function (result) {
+            var blobUrl = URL.createObjectURL(result.blob);
+            var a = document.createElement('a');
+            a.href = blobUrl;
+            a.download = result.filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 2000);
+            showFeedback('success', 'Downloaded ' + result.filename + ' successfully.');
+          })
+          .catch(function (err) {
+            showFeedback('error', err && err.message ? err.message : 'Export failed. Please try again.');
+          })
+          .finally(function () {
+            activeDownload = false;
+            link.classList.remove('is-loading');
+            link.removeAttribute('aria-busy');
+            link.innerHTML = originalHtml;
+          });
+      });
+    });
+  })();
+</script>
+{% endblock %}

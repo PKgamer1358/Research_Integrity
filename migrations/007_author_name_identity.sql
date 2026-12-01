@@ -1,0 +1,68 @@
+-- ============================================================================
+-- 007_author_name_identity.sql
+-- ============================================================================
+-- Makes author.display_name unique, so authorship can be loaded from the
+-- Retraction Watch Author column.
+--
+-- WHY THIS IS NEEDED. The `author` and `authorship` tables have been empty
+-- since 001 created them: 0 rows against 74,787 papers. The ingester never
+-- read the CSV's Author column, even though that column is populated on 100%
+-- of rows and carries 309,484 name slots across 191,577 distinct names.
+--
+-- The cost of that gap was not cosmetic. The match-confidence formula
+-- (docs/06 §3.2) weights author overlap at 0.25:
+--
+--     confidence = 0.55 x title_similarity
+--                + 0.25 x author_overlap
+--                + 0.20 x year_proximity
+--
+-- With no authorship rows, author_overlap is 0.0 for every candidate, so the
+-- highest score any non-DOI reference could reach was
+--
+--     0.55 x 1.0  +  0.25 x 0.0  +  0.20 x 1.0  =  0.750
+--
+-- against a threshold of 0.820 (DECISIONS.md M1). The fuzzy branch of the
+-- matching cascade was therefore UNREACHABLE: a reference to a paper sitting
+-- in our own corpus, with a perfectly matching title and an exact year, was
+-- reported as "could not verify" for want of data we already had on disk.
+-- Only DOI-bearing references could ever be matched. Verified end to end: the
+-- same retracted paper cited with and without its DOI gave RETRACTED at 100%
+-- and UNVERIFIABLE at exactly 75%.
+--
+-- WHAT UNIQUENESS ON A NAME DOES AND DOES NOT MEAN. This makes identity
+-- name-level, not person-level: two different researchers who publish under
+-- the same display name collapse to one `author` row, and one researcher who
+-- publishes under two spellings stays two rows. That is a real modelling
+-- compromise and it is deliberate.
+--
+--   * The alternative is worse. Without a unique key the loader would create
+--     a fresh author row per paper, giving 309,484 rows that are mostly
+--     duplicates, and `authorship` would stop meaning "who wrote this".
+--   * It is sufficient for its one consumer. author_overlap compares SURNAME
+--     SETS, so conflating two same-named people changes nothing about the
+--     score — the surname is identical either way.
+--   * Real identity already has a home. The orcid and openalex_id columns are
+--     separately UNIQUE, so a later ingest that carries either can split a
+--     conflated name without reshaping anything.
+--
+-- The honest description of this table after 007 is "distinct author names
+-- appearing in the corpus", and the overlap term is a weak signal by design —
+-- which is exactly why docs/06 §3.2 gives it 0.25 and not more.
+--
+-- COLLATION. display_name stays utf8mb4_0900_ai_ci, so uniqueness is
+-- accent- and case-insensitive: "Muñoz" and "munoz" are one author. That
+-- matches how the matcher compares names, which folds both.
+-- ============================================================================
+
+-- 255 characters of utf8mb4 is 1020 bytes, inside InnoDB's 3072-byte limit, so
+-- the key covers the whole column rather than a prefix. The longest name in
+-- the current data is 108 characters.
+ALTER TABLE author
+    ADD CONSTRAINT uq_author_display_name UNIQUE (display_name);
+
+-- idx_author_name was a 191-character prefix index on the same column, which
+-- the new unique key fully supersedes for both equality and prefix lookups.
+-- Keeping both would mean maintaining two indexes on one column across
+-- 191,577 inserts for no gain.
+ALTER TABLE author
+    DROP INDEX idx_author_name;

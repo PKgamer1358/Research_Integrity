@@ -1,0 +1,58 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Accounts · Admin · Research Integrity Checker{% endblock %}
+{% block admin_title %}Accounts{% endblock %}
+
+{% block admin_subtitle %}
+  {#
+    Email addresses are personal data (docs/12 §7.1), and this view shows no
+    password hashes or session fingerprints: an administrator has no
+    legitimate use for either, and the only thing showing them enables is
+    impersonation. Stated here rather than on the page — an admin does not
+    need to be told what is absent.
+  #}
+{% endblock %}
+
+{% block admin_content %}
+<table class="admin-table">
+  <thead>
+    <tr>
+      <th scope="col">Email</th>
+      <th scope="col">Name</th>
+      <th scope="col">Role</th>
+      <th scope="col">Verified</th>
+      <th scope="col">Joined</th>
+      <th scope="col">Last sign-in</th>
+      <th scope="col" class="num">Submissions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in accounts %}
+      <tr>
+        <td>{{ row.email }}</td>
+        <td>{{ row.display_name or '—' }}</td>
+        <td>
+          {% if row.role == 'admin' %}
+            <span class="pill pill--warning">admin</span>
+          {% else %}{{ row.role }}{% endif %}
+        </td>
+        <td>
+          {# Always "no" in this build: email verification needs SMTP, which
+             is not configured. Recorded as a known gap in docs/12 §12. #}
+          {{ 'yes' if row.is_email_verified else 'no' }}
+        </td>
+        <td>{{ row.created_at.strftime('%d %b %Y') if row.created_at else '—' }}</td>
+        <td>{{ row.last_login_at.strftime('%d %b %Y %H:%M') if row.last_login_at else 'never' }}</td>
+        <td class="num">{{ row.submission_count }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<p class="subtle" style="font-size: var(--text-sm); margin-top: var(--space-4)">
+  Promoting an account to admin is done with
+  <code>python scripts/grant_admin.py &lt;email&gt;</code>, not from this page.
+  A web control that can grant admin to anyone is reachable by whoever
+  compromises a single admin session; a command on the host needs database
+  credentials as well.
+</p>
+{% endblock %}

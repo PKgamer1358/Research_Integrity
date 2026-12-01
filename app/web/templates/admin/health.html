@@ -1,0 +1,259 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Health · Admin · Research Integrity Checker{% endblock %}
+{% block admin_title %}Health{% endblock %}
+
+{% block admin_subtitle %}
+  <p class="subtle" style="font-size: var(--text-sm)">
+    Overall:
+    <span class="pill pill--{{ health.health_state }}">
+      {{ health.health_state|upper }}
+    </span>
+    · last {{ health.window_hours }} hours
+  </p>
+{% endblock %}
+
+{% block admin_content %}
+
+{# ================= Credits (docs/03 §L9) ================= #}
+<h2 style="font-size: var(--text-lg)">Upstream credits today</h2>
+<div class="stat-tile" style="max-width: 34rem">
+  <div class="row row--between" style="align-items: baseline">
+    <div class="stat-tile__value">
+      {% if health.credits.available %}
+        {{ "{:,}".format(health.credits.consumed) }}
+      {% else %}
+        &mdash;
+      {% endif %}
+    </div>
+    <span class="pill pill--{{ 'ok' if health.credits.state == 'ok'
+                               else 'unknown' if health.credits.state == 'unknown'
+                               else 'critical' if health.credits.state == 'paused'
+                               else 'warning' }}">
+      {{ health.credits.state_label }}
+    </span>
+  </div>
+  <div class="stat-tile__label">
+    of {{ "{:,}".format(health.credits.cap) }} OpenAlex credits
+    {%- if health.credits.available %}
+      · {{ "{:,}".format(health.credits.remaining) }} left
+    {%- endif %}
+  </div>
+  <div class="meter meter--{{ health.credits.state if health.credits.state != 'no_deep_scans' else 'warning' }}"
+       style="margin-top: var(--space-3)"
+       role="img"
+       aria-label="{{ '%.0f'|format(health.credits.percent) }}% of today's credit budget consumed">
+    <span style="width: {{ '%.1f'|format(health.credits.percent) }}%"></span>
+  </div>
+
+  {% if not health.credits.available %}
+    {# Not shown as zero. A counter that cannot be read is not a counter
+       reading zero, and treating it as zero is how a budget gets blown. #}
+    <p class="subtle" style="font-size: var(--text-xs); margin-top: var(--space-3)">
+      Redis unreachable — unknown, not zero. The real figure may be higher.
+    </p>
+  {% endif %}
+</div>
+
+{# ================= Freshness ================= #}
+<h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">
+  Retraction Watch mirror
+</h2>
+<div class="account-grid">
+  <div class="stat-tile">
+    <div class="stat-tile__value">
+      {% if health.freshness.days_since is not none %}
+        {{ "%.1f"|format(health.freshness.days_since) }}
+      {% else %}&mdash;{% endif %}
+    </div>
+    <div class="stat-tile__label">
+      days since a successful ingest
+      <span class="pill pill--{{ 'ok' if health.freshness.state == 'fresh'
+                                 else 'unknown' if health.freshness.state == 'unknown'
+                                 else 'degraded' }}"
+            style="margin-left: 0.4rem">{{ health.freshness.state_label }}</span>
+    </div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-tile__value" style="font-size: var(--text-lg)">
+      {{ health.freshness.source_asof.strftime('%d %b %Y')
+         if health.freshness.source_asof else '—' }}
+    </div>
+    <div class="stat-tile__label">upstream data as of</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-tile__value">{{ "{:,}".format(health.stale_reports) }}</div>
+    <div class="stat-tile__label">
+      reports flagged for recomputation
+
+    </div>
+  </div>
+</div>
+
+{# ================= Throughput ================= #}
+<h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">
+  Submissions, last {{ health.window_hours }} hours
+</h2>
+<div class="account-grid">
+  <div class="stat-tile">
+    <div class="stat-tile__value">{{ health.total }}</div>
+    <div class="stat-tile__label">submitted</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-tile__value">{{ health.complete }}</div>
+    <div class="stat-tile__label">complete</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-tile__value">{{ health.failed }}</div>
+    <div class="stat-tile__label">failed</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-tile__value">
+      {% if health.error_rate_percent is none %}
+        n/a
+      {% else %}
+        {{ "%.1f"|format(health.error_rate_percent) }}%
+      {% endif %}
+    </div>
+    <div class="stat-tile__label">
+      error rate
+      {% if health.error_rate_percent is none %}
+        {# 0% over zero submissions is an absence of evidence, not a
+           reassuring number, hence "n/a" above rather than a figure. #}
+        <br><span class="subtle" style="font-size: var(--text-xs)">
+          nothing submitted
+        </span>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% if health.partial or health.deferred %}
+  <p class="subtle" style="font-size: var(--text-sm); margin-top: var(--space-3)">
+    Also {{ health.partial }} partial and {{ health.deferred }} deferred.
+    Partial means a source could not be reached; deferred means the credit
+    guard refused the traversal.
+  </p>
+{% endif %}
+
+{# ================= In flight ================= #}
+{% if health.stalled %}
+  <h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">
+    In flight
+    {% if health.stalled_count %}
+      <span class="pill pill--degraded">{{ health.stalled_count }} stalled</span>
+    {% endif %}
+  </h2>
+  {# Ages come from MySQL, not the application, so a clock difference between
+     the two cannot make a stuck job look fresh. #}
+  <p class="subtle" style="font-size: var(--text-sm)">
+    Over ten minutes mid-pipeline usually means the job died without updating
+    its status.
+  </p>
+  <table class="admin-table" style="margin-top: var(--space-3)">
+    <thead>
+      <tr>
+        <th scope="col">Submission</th>
+        <th scope="col">Status</th>
+        <th scope="col" class="num">Progress</th>
+        <th scope="col" class="num">Age</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in health.stalled %}
+        <tr>
+          <td class="mono">{{ row.public_id[:12] }}</td>
+          <td>
+            {{ row.status }}
+            {% if row.is_stalled %}
+              <span class="pill pill--degraded">stalled</span>
+            {% endif %}
+          </td>
+          <td class="num">{{ row.progress_pct }}%</td>
+          <td class="num">{{ row.age_minutes }} min</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endif %}
+
+{# ================= Verdict mix ================= #}
+<h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">
+  Verdict mix, last 30 days
+</h2>
+<p class="subtle" style="font-size: var(--text-sm)">
+  A jump in UNVERIFIABLE means references stopped resolving. A jump in CLEAN
+  is worse — this corpus is a retraction database, so clean-everywhere means
+  the checks are not running.
+</p>
+{% if health.verdicts %}
+  <table class="admin-table" style="max-width: 28rem; margin-top: var(--space-3)">
+    <thead>
+      <tr><th scope="col">Verdict</th><th scope="col" class="num">Items</th></tr>
+    </thead>
+    <tbody>
+      {% for row in health.verdicts %}
+        <tr><td>{{ row.verdict }}</td><td class="num">{{ "{:,}".format(row.n) }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% else %}
+  <p class="subtle" style="font-size: var(--text-sm)">No reports in the window.</p>
+{% endif %}
+
+{# ================= Review queue summary ================= #}
+<h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">Review queue</h2>
+<p>
+  <strong>{{ health.review_counts.undecided or 0 }}</strong> low-confidence
+  match{{ '' if (health.review_counts.undecided or 0) == 1 else 'es' }} awaiting
+  a decision, of {{ health.review_counts.total or 0 }} in the band.
+  <a href="{{ url_for('admin.review_queue') }}">Open the queue &rarr;</a>
+</p>
+
+{# ================= Corpus ================= #}
+<h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">Corpus</h2>
+<table class="admin-table" style="max-width: 28rem">
+  <tbody>
+    {% for label, value in health.corpus.items() %}
+      <tr>
+        <td>{{ label.replace('_', ' ') }}</td>
+        <td class="num">{{ "{:,}".format(value) }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{# ================= Ingest ================= #}
+<h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">Recent ingest runs</h2>
+<table class="admin-table">
+  <thead>
+    <tr>
+      <th scope="col">Job</th>
+      <th scope="col">Started</th>
+      <th scope="col">Outcome</th>
+      <th scope="col" class="num">Read</th>
+      <th scope="col" class="num">Inserted</th>
+      <th scope="col" class="num">Seconds</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for run in health.ingest_runs %}
+      <tr>
+        <td>{{ run.job_name }}</td>
+        <td>{{ run.started_at.strftime('%d %b %H:%M') if run.started_at else '—' }}</td>
+        <td>
+          <span class="pill pill--{{ 'ok' if run.outcome == 'SUCCESS'
+                                     else 'critical' if run.outcome == 'FAILED'
+                                     else 'unknown' }}">{{ run.outcome }}</span>
+        </td>
+        <td class="num">{{ "{:,}".format(run.rows_read or 0) }}</td>
+        <td class="num">{{ "{:,}".format(run.rows_inserted or 0) }}</td>
+        <td class="num">{{ run.duration_seconds if run.duration_seconds is not none else '—' }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p style="margin-top: var(--space-3)">
+  <a href="{{ url_for('admin.ingest') }}">Ingest history and controls &rarr;</a>
+</p>
+
+{% endblock %}

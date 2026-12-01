@@ -1,0 +1,62 @@
+# ============================================================
+# Research Integrity Checker — pinned dependencies
+# ============================================================
+# Pin with == (never >=) so all three teammates get identical builds.
+# Add a new package only after asking the team; note what it pulls in.
+# ============================================================
+
+# Web framework
+Flask==3.0.3
+
+# WSGI server (production only — Flask's built-in server is dev-only)
+gunicorn==23.0.0
+
+# Databases
+PyMySQL==1.1.1
+pymongo==4.10.1
+redis==5.2.1
+
+# Job queue
+rq==2.0.0
+
+# Outbound HTTP (upstream API clients)
+requests==2.32.3
+
+# Fuzzy title matching. docs/04 §1 locks this choice: rapidfuzz over
+# fuzzywuzzy, "faster, actively maintained, same API shape". token_set_ratio
+# is the reason — it is insensitive to word order, so "Deep learning for image
+# recognition" vs "Image recognition using deep learning" scores 75 where a
+# plain character ratio scores 44.
+rapidfuzz==3.10.1
+
+# Local .env loading for dev
+python-dotenv==1.0.1
+
+# PDF text extraction (docs/04 §4.2 names PyMuPDF). Ships Windows wheels,
+# so no system libraries are needed. Runs ONLY inside the extraction
+# subprocess (app/extraction/pdf.py) plus a bounded structure check at
+# validation time — docs/12 §4 is explicit that a malformed PDF can hang
+# or exhaust memory, and an in-process hang takes the worker with it.
+#
+# python-magic is deliberately NOT used despite docs/12 §4 naming it: on
+# Windows the import succeeds while libmagic is missing, so the check
+# would be silently unavailable on the demo machine. The allowlist is
+# four formats, one with a fixed signature and three plain text, so the
+# magic test is a byte comparison in app/security/uploads.py.
+PyMuPDF==1.24.14
+
+# Password hashing. DECISIONS.md S1 fixes bcrypt at cost 12; docs/12 §2
+# allows argon2id instead, which would need argon2-cffi and a compiler on
+# Windows. bcrypt ships a prebuilt wheel, and cost 12 measures ~370 ms on
+# the development machine, which is the intended expense.
+bcrypt==4.2.1
+
+# PDF export (docs/08 §6.7). reportlab rather than weasyprint, which is the
+# better typesetter but needs GTK system libraries — a poor trade on the
+# Windows machine this has to work on during the demo. reportlab ships as a
+# pure-Python wheel (py3-none-any), so `pip install` is the whole setup.
+reportlab==4.2.5
+
+# --- Testing ---
+pytest==8.3.4
+pytest-cov==6.0.0

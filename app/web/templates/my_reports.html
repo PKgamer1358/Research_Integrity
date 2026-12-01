@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+
+{% block title %}My Reports — Research Integrity Checker{% endblock %}
+{% block description %}Your historical research integrity reports and citation network analyses.{% endblock %}
+
+{% block content %}
+<div class="container page-content">
+  <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: var(--space-8); flex-wrap: wrap; gap: var(--space-4);">
+    <div>
+      <h1 style="font-size: var(--text-3xl); font-weight: 700; color: var(--text-primary); margin-bottom: var(--space-2);">
+        My Research Reports
+      </h1>
+      <p style="color: var(--text-secondary); font-size: var(--text-base); margin: 0;">
+        Access your previous reference verifications, risk assessments, and citation graphs.
+      </p>
+    </div>
+    <div style="display: flex; gap: var(--space-3);">
+      <a href="{{ url_for('public.check') }}" class="btn-academic-primary">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: var(--space-2);">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+        Check References
+      </a>
+      <a href="{{ url_for('public.check', mode='upload') }}" class="btn-academic-secondary">
+        Upload Paper
+      </a>
+    </div>
+  </div>
+
+  {% if not reports %}
+    <div class="card" style="text-align: center; padding: var(--space-12) var(--space-6); max-width: 680px; margin: 0 auto;">
+      <div style="width: 64px; height: 64px; border-radius: 50%; background: var(--surface-sunken); display: inline-flex; align-items: center; justify-content: center; color: var(--text-tertiary); margin-bottom: var(--space-4);">
+        <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+          <line x1="16" y1="13" x2="8" y2="13"></line>
+          <line x1="16" y1="17" x2="8" y2="17"></line>
+        </svg>
+      </div>
+      <h2 style="font-size: var(--text-xl); font-weight: 600; margin-bottom: var(--space-2);">No integrity reports yet</h2>
+      <p style="color: var(--text-secondary); max-width: 460px; margin: 0 auto var(--space-6); font-size: var(--text-sm); line-height: 1.6;">
+        Verify references in your research manuscripts or bibliographies against global academic databases to identify retractions and citation risks.
+      </p>
+      <div style="display: flex; gap: var(--space-4); justify-content: center;">
+        <a href="{{ url_for('public.check') }}" class="btn-academic-primary">Check a Reference List</a>
+        <a href="{{ url_for('public.check', mode='upload') }}" class="btn-academic-secondary">Upload Manuscript</a>
+      </div>
+    </div>
+  {% else %}
+    <div class="card" style="padding: 0; overflow: hidden;">
+      <div style="overflow-x: auto;">
+        <table class="my-reports-table">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Source</th>
+              <th>References</th>
+              <th>Risk Assessment</th>
+              <th>Risk Score</th>
+              <th style="text-align: right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for rep in reports %}
+              <tr>
+                <td>
+                  <strong style="color: var(--text-primary);">
+                    {{ rep.created_at.strftime('%b %d, %Y') if rep.created_at else 'Recent' }}
+                  </strong>
+                  <div style="font-size: var(--text-xs); color: var(--text-tertiary);">
+                    {{ rep.created_at.strftime('%H:%M UTC') if rep.created_at else '' }}
+                  </div>
+                </td>
+                <td>
+                  {% if rep.source_kind == 'pdf_upload' %}
+                    <span style="display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm);">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                        <polyline points="14 2 14 8 20 8"></polyline>
+                      </svg>
+                      PDF Manuscript
+                    </span>
+                  {% elif rep.source_kind == 'docx_upload' %}
+                    <span style="display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm);">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                        <polyline points="14 2 14 8 20 8"></polyline>
+                      </svg>
+                      Word Document
+                    </span>
+                  {% else %}
+                    <span style="display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-sm);">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                        <polyline points="4 7 4 4 20 4 20 7"></polyline>
+                        <line x1="9" y1="20" x2="15" y2="20"></line>
+                        <line x1="12" y1="4" x2="12" y2="20"></line>
+                      </svg>
+                      Entered Text
+                    </span>
+                  {% endif %}
+                </td>
+                <td>
+                  <span style="font-weight: 600; color: var(--text-primary);">{{ rep.reference_count }}</span>
+                  <span style="font-size: var(--text-xs); color: var(--text-tertiary);"> checked</span>
+                </td>
+                <td>
+                  {% if rep.band == 'LOW' %}
+                    <span class="report-badge report-badge--low">Low Risk</span>
+                  {% elif rep.band == 'MODERATE' %}
+                    <span class="report-badge report-badge--moderate">Moderate Risk</span>
+                  {% else %}
+                    <span class="report-badge report-badge--high">High Risk</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <span style="font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text-primary);">{{ rep.score }}</span>
+                  <span style="font-size: var(--text-xs); color: var(--text-tertiary);">/100</span>
+                </td>
+                <td style="text-align: right;">
+                  <div style="display: inline-flex; gap: var(--space-2); align-items: center;">
+                    <a href="{{ url_for('reports.view', public_id=rep.report_public_id) }}" class="btn-academic-sm">
+                      View Report
+                    </a>
+                    <a href="{{ url_for('reports.export_pdf', public_id=rep.report_public_id) }}" class="btn-academic-icon" title="Export PDF" aria-label="Export PDF">
+                      PDF
+                    </a>
+                    <a href="{{ url_for('reports.export_csv', public_id=rep.report_public_id) }}" class="btn-academic-icon" title="Export CSV" aria-label="Export CSV">
+                      CSV
+                    </a>
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

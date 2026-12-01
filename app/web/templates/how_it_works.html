@@ -1,0 +1,212 @@
+{% extends "base.html" %}
+{% block title %}How it works — Research Integrity Checker{% endblock %}
+
+{#
+  docs/08 §1 calls this page a TRUST ASSET, not documentation. It carries the
+  three things a sceptical researcher needs before believing any verdict: what
+  the seven results mean, why three sources are consulted, and why depth is
+  limited.
+#}
+
+{% block content %}
+<section class="section">
+  <div class="container">
+    <div class="prose">
+      <p class="eyebrow">Methodology</p>
+      <h1>How it works</h1>
+      <p class="lead" style="margin-top: var(--space-3)">
+        Every verdict on a report should be checkable. This page explains how
+        each one is reached, and where the method has limits.
+      </p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="verdicts">
+  <div class="container">
+    <div class="prose">
+      <h2>The seven results</h2>
+      <p class="muted" style="margin-top: var(--space-3)">
+        Listed in severity order — the order we use when more than one applies.
+        Note where <strong>could not verify</strong> sits: above
+        <strong>no issues found</strong>, not below it. When we are unsure, we do
+        not reassure.
+      </p>
+    </div>
+
+    <div class="legend" style="margin-top: var(--space-8)">
+      {% for v in verdict_legend %}
+        <div class="legend__item">
+          <span class="chip chip--{{ v.key|lower }}">
+            <span class="chip__icon" aria-hidden="true">{{ v.icon }}</span>
+            {{ v.label }}
+          </span>
+          <p class="legend__desc">{{ v.description }}</p>
+        </div>
+      {% endfor %}
+    </div>
+
+    <div class="banner banner--info" style="margin-top: var(--space-8)">
+      <span class="banner__icon" aria-hidden="true">&#9432;</span>
+      <div>
+        <strong>&ldquo;No issues found&rdquo; requires positive confirmation, not
+        absence of evidence.</strong>
+        <p style="margin-top: var(--space-2)">
+          A paper being absent from a retraction database only means something if
+          the paper is present in a bibliographic database. A reference nobody
+          has heard of is <em>could not verify</em> — never clean.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="sources">
+  <div class="container">
+    <div class="prose">
+      <h2>Why three sources, every time</h2>
+      <p class="muted" style="margin-top: var(--space-3)">
+        We check a local mirror of the Retraction Watch database, then OpenAlex,
+        then Crossref — and we do not stop at the first answer.
+      </p>
+      <p class="muted">
+        The reason is that retraction data propagates unevenly. Retraction Watch
+        indexes some retractions before Crossref does. Publishers deposit others
+        to Crossref first. OpenAlex derives from both and lags both. Checking one
+        source means inheriting whichever lag it happens to have.
+      </p>
+      <p class="muted">
+        So every report records <strong>what each source said</strong>, including
+        when they disagree. When they do, we report the more cautious result and
+        say so on the card. A disagreement is more useful to you than a bare red
+        flag, and hiding it would be the less honest choice.
+      </p>
+    </div>
+
+    <div class="grid-2" style="margin-top: var(--space-8)">
+      <div class="card">
+        <h3>1 · Our own mirror</h3>
+        <p class="muted" style="font-size: var(--text-sm); margin-top: var(--space-2)">
+          A full local copy of the Retraction Watch database, refreshed from the
+          published dataset. This is the system of record: it answers instantly
+          and keeps working when external services do not.
+        </p>
+        {% if stats.available %}
+          <p class="subtle nums" style="font-size: var(--text-sm); margin-top: var(--space-3)">
+            {{ "{:,}".format(stats.retraction_count) }} notices ·
+            {{ "{:,}".format(stats.vocabulary_size) }} distinct reasons
+          </p>
+        {% endif %}
+      </div>
+      <div class="card">
+        <h3>2 · OpenAlex</h3>
+        <p class="muted" style="font-size: var(--text-sm); margin-top: var(--space-2)">
+          Supplies the retraction flag and the citation graph that makes
+          chain analysis possible. Also where a reference's bibliographic
+          identity is confirmed.
+        </p>
+      </div>
+      <div class="card">
+        <h3>3 · Crossref</h3>
+        <p class="muted" style="font-size: var(--text-sm); margin-top: var(--space-2)">
+          Carries publisher-deposited retraction notices, which sometimes appear
+          here before any aggregator picks them up.
+        </p>
+      </div>
+      <div class="card">
+        <h3>When they disagree</h3>
+        <p class="muted" style="font-size: var(--text-sm); margin-top: var(--space-2)">
+          We report the more cautious result and show you the disagreement. One
+          exception: where our mirror records that a retraction was formally
+          <em>withdrawn</em> and another source has not caught up, we do not
+          report the paper as retracted — that would be a false accusation
+          against a paper whose retraction no longer stands.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="depth">
+  <div class="container">
+    <div class="prose">
+      <h2>Why depth is limited</h2>
+      <p class="muted" style="margin-top: var(--space-3)">
+        A standard check looks at your references and at what those references
+        cite — two levels. A deep scan adds a third, but
+        <strong>only along branches that already show a signal</strong>. It is
+        not an exhaustive three-level expansion, and we will not describe it as
+        one.
+      </p>
+      <p class="muted">
+        Two reasons. The first is arithmetic: a paper cites on average around
+        twenty others, so three unpruned levels reach tens of thousands of
+        papers for a single submission — more data than free access limits allow
+        for even a handful of checks per day.
+      </p>
+      <p class="muted">
+        The second is that exhaustive expansion is also the <em>worse</em>
+        method. Published work on retraction clustering finds that paper-mill
+        and fraudulent papers cite one another: risk concentrates in
+        neighbourhoods that already show a signal rather than spreading evenly.
+        Expanding clean branches with clean neighbourhoods spends the entire
+        budget to find nothing. Expanding toward the signal is both cheaper and
+        better matched to how the risk actually distributes.
+      </p>
+    </div>
+
+    <div class="banner banner--warning" style="margin-top: var(--space-8)">
+      <span class="banner__icon" aria-hidden="true">!</span>
+      <div>
+        <strong>Citation coverage is genuinely incomplete.</strong>
+        <p style="margin-top: var(--space-2)">
+          In a sample of 100 real papers taken from OpenAlex,
+          <strong>41 had no citation data recorded at all</strong>. Where that
+          happens, a report says we hold no citation data for that reference —
+          rather than reporting an empty chain as a clean one. Those are
+          different claims and we keep them apart.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <div class="prose">
+      <h2>How the score is calculated</h2>
+      <p class="muted" style="margin-top: var(--space-3)">
+        The report score runs 0&ndash;100 and is always shown with its
+        components. A number on its own invites distrust; a number with its parts
+        invites checking, which is what we want.
+      </p>
+      <p class="muted">
+        The score is set by the <strong>most serious single finding</strong>,
+        then raised by how many such findings there are. One retracted reference
+        is a serious problem whether your bibliography has ten entries or three
+        hundred, so it is not diluted by length.
+      </p>
+      <p class="muted">
+        <strong>References we could not verify do not raise the score.</strong>
+        They are reported, and they carry a small weight, but they never
+        escalate it — because a verification gap is a limitation of our data, not
+        a finding about your work.
+      </p>
+    </div>
+
+    <div class="table-wrap prose" style="margin-top: var(--space-6)">
+      <table class="table table--numeric">
+        <thead>
+          <tr><th scope="col">Band</th><th scope="col">Score</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><strong class="score__band--low">Low</strong></td><td>0&ndash;15</td></tr>
+          <tr><td><strong class="score__band--moderate">Moderate</strong></td><td>16&ndash;40</td></tr>
+          <tr><td><strong class="score__band--high">High</strong></td><td>41&ndash;70</td></tr>
+          <tr><td><strong class="score__band--critical">Critical</strong></td><td>71&ndash;100</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+{% endblock %}

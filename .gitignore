@@ -1,0 +1,132 @@
+# ============================================================
+# Python
+# ============================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# ============================================================
+# Virtual environments
+# ============================================================
+venv/
+.venv/
+env/
+ENV/
+
+# ============================================================
+# Environment / secrets — NEVER commit
+# ============================================================
+# .env* rather than a list of known names. The accidents that actually
+# happen are .env.bak, .env.old, "env copy", .env.production — each a full
+# set of live credentials, and each missed by an allowlist of three.
+.env*
+# The template is the one exception. It carries variable NAMES ONLY; every
+# credential line in it is deliberately empty, and a test could reasonably
+# assert that.
+!.env.example
+
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa
+id_ed25519
+*.ppk
+
+# Database dumps. migrations/*.sql must stay tracked, so this targets the
+# shapes a mysqldump actually produces rather than the extension.
+*.dump
+*.sql.gz
+*.sql.bz2
+dump*.sql
+backup*.sql
+*-backup.sql
+*.mysql
+
+# ============================================================
+# IDE
+# ============================================================
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ============================================================
+# Testing / coverage
+# ============================================================
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.mypy_cache/
+.ruff_cache/
+
+# ============================================================
+# OS junk
+# ============================================================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ============================================================
+# Project-specific runtime data
+# ============================================================
+# UPLOADED MANUSCRIPTS. These hold other people's unpublished work, and
+# DECISIONS.md A3 is that we never retain them — committing one would be the
+# worst single mistake available in this repository.
+#
+# var/ is already matched by the Python section above, but only by accident
+# (var/ is a build-artefact convention). UPLOAD_QUARANTINE_DIR defaults to
+# ./var/quarantine, so that incidental rule is the only thing standing
+# between a manuscript and a public push. Stated explicitly here so a future
+# tidy-up of the Python block cannot silently remove it.
+/var/
+/uploads/
+/quarantine/
+/var/quarantine/
+
+# Third-party corpora. The Retraction Watch mirror is a 79 MB clone with its
+# own .git; the broad rule covers whatever lands beside it next (a DOAJ
+# dump, a UGC-CARE spreadsheet) rather than needing a new line each time.
+/data/
+
+# Sample manuscripts used while testing uploads. A real paper dropped in to
+# try the PDF path is exactly the thing A3 says we must not keep.
+#
+# NOT a blanket *.pdf: PLAN.md §272 lists docs/design/normalisation.pdf — the
+# FD and UNF->3NF proof — as a graded deliverable, and scanned handwriting is
+# explicitly acceptable for it. A catch-all would have silently refused to
+# commit a required artefact, which is the kind of "safe" rule that costs a
+# mark. So the rule names the places test files actually land, and docs/ is
+# untouched.
+/samples/
+/tests/fixtures/*.pdf
+/uploads/*.pdf
+*.sample.pdf
+
+*.log
+logs/
+/scratch/
+/.claude/
+/query

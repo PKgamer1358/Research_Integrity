@@ -1,0 +1,116 @@
+{% extends "base.html" %}
+
+{% block title %}About — Research Integrity Checker{% endblock %}
+{% block description %}About the Research Integrity Checker: mission, academic database integrations, verification standards, and ethics.{% endblock %}
+
+{% block content %}
+<div class="container page-content">
+  <div class="page-header" style="text-align: center; max-width: 760px; margin: 0 auto var(--space-8);">
+    <div class="hero-badge" style="margin-bottom: var(--space-3);">Academic Integrity Infrastructure</div>
+    <h1 style="font-size: var(--text-3xl); font-weight: 700; color: var(--text-primary); margin-bottom: var(--space-3);">
+      Safeguarding the Scholarly Record
+    </h1>
+    <p class="lede" style="font-size: var(--text-lg); color: var(--text-secondary); line-height: 1.6;">
+      Research Integrity Checker (RIC) is a verification platform designed for researchers, peer reviewers, academic institutions, and publishers to identify retracted citations, assess journal credibility, and evaluate citation-network propagation risks.
+    </p>
+  </div>
+
+  <div class="feature-grid" style="margin-bottom: var(--space-10);">
+    <div class="feature-card">
+      <div class="feature-icon" style="background: rgba(240, 68, 56, 0.12); color: var(--verdict-retracted);">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+        </svg>
+      </div>
+      <h3 style="margin-top: var(--space-3); font-size: var(--text-lg);">Retraction Detection</h3>
+      <p style="color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.6;">
+        Every reference is cross-matched against over 50,000 retraction records sourced from Retraction Watch and publisher notices via Crossref. Retracted papers and expressions of concern are flagged with full publication dates and retraction rationale.
+      </p>
+    </div>
+
+    <div class="feature-card">
+      <div class="feature-icon" style="background: rgba(127, 86, 217, 0.12); color: var(--verdict-chain);">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="6" cy="6" r="3"></circle>
+          <circle cx="18" cy="18" r="3"></circle>
+          <circle cx="6" cy="18" r="3"></circle>
+          <path d="M8.5 7.5L15.5 16.5M6 9v6"></path>
+        </svg>
+      </div>
+      <h3 style="margin-top: var(--space-3); font-size: var(--text-lg);">Citation Chain Risk</h3>
+      <p style="color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.6;">
+        Unreliable science spreads through citation cascades. RIC traverses downstream citation links (up to depth 3) to uncover whether your clean references unknowingly build upon retracted evidence or contaminated findings.
+      </p>
+    </div>
+
+    <div class="feature-card">
+      <div class="feature-icon" style="background: rgba(18, 183, 106, 0.12); color: var(--verdict-clean);">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          <polyline points="9 12 11 14 15 10"></polyline>
+        </svg>
+      </div>
+      <h3 style="margin-top: var(--space-3); font-size: var(--text-lg);">Strict Evidence Standards</h3>
+      <p style="color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.6;">
+        We enforce rigorous 82% bibliographic confidence floors. When metadata cannot be definitively verified across academic indexes, papers are marked UNVERIFIABLE rather than assumed clean. We never fabricate metadata or make speculative claims.
+      </p>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom: var(--space-10); padding: var(--space-8);">
+    <h2 style="font-size: var(--text-xl); font-weight: 600; margin-bottom: var(--space-4);">Authoritative Academic Data Ecosystem</h2>
+    <p style="color: var(--text-secondary); font-size: var(--text-base); margin-bottom: var(--space-6); line-height: 1.6;">
+      RIC synthesizes data across seven global academic research repositories to achieve unmatched verification coverage and accuracy:
+    </p>
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--space-4);">
+      <div style="padding: var(--space-4); background: var(--surface-sunken); border-radius: var(--radius-md); border: 1px solid var(--border);">
+        <strong style="color: var(--text-primary); display: block; margin-bottom: var(--space-1);">Crossref & OpenAlex</strong>
+        <span style="font-size: var(--text-sm); color: var(--text-secondary);">Comprehensive bibliographic registry and citation network indexing millions of global academic works.</span>
+      </div>
+      <div style="padding: var(--space-4); background: var(--surface-sunken); border-radius: var(--radius-md); border: 1px solid var(--border);">
+        <strong style="color: var(--text-primary); display: block; margin-bottom: var(--space-1);">Europe PMC & PubMed</strong>
+        <span style="font-size: var(--text-sm); color: var(--text-secondary);">Authoritative life sciences and biomedical literature indexing providing PMID, PMCID, and reference corroboration.</span>
+      </div>
+      <div style="padding: var(--space-4); background: var(--surface-sunken); border-radius: var(--radius-md); border: 1px solid var(--border);">
+        <strong style="color: var(--text-primary); display: block; margin-bottom: var(--space-1);">Semantic Scholar & OpenAIRE</strong>
+        <span style="font-size: var(--text-sm); color: var(--text-secondary);">AI-driven citation graph intelligence and European open-science research monitoring for deep citation chains.</span>
+      </div>
+      <div style="padding: var(--space-4); background: var(--surface-sunken); border-radius: var(--radius-md); border: 1px solid var(--border);">
+        <strong style="color: var(--text-primary); display: block; margin-bottom: var(--space-1);">Retraction Watch Database</strong>
+        <span style="font-size: var(--text-sm); color: var(--text-secondary);">The gold standard academic dataset tracking formal retractions, publisher expressions of concern, and corrections worldwide.</span>
+      </div>
+      <div style="padding: var(--space-4); background: var(--surface-sunken); border-radius: var(--radius-md); border: 1px solid var(--border);">
+        <strong style="color: var(--text-primary); display: block; margin-bottom: var(--space-1);">DOAJ (Directory of Open Access Journals)</strong>
+        <span style="font-size: var(--text-sm); color: var(--text-secondary);">Curated community directory indexing peer-reviewed open access journals meeting stringent publishing standards.</span>
+      </div>
+      <div style="padding: var(--space-4); background: var(--surface-sunken); border-radius: var(--radius-md); border: 1px solid var(--border);">
+        <strong style="color: var(--text-primary); display: block; margin-bottom: var(--space-1);">UGC-CARE Reference Benchmark</strong>
+        <span style="font-size: var(--text-sm); color: var(--text-secondary);">Institutional venue reference listings maintained to detect publication in non-indexed or predatory journals.</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom: var(--space-10); padding: var(--space-8); border-left: 4px solid var(--accent);">
+    <h2 style="font-size: var(--text-xl); font-weight: 600; margin-bottom: var(--space-3);">Researcher Privacy & Manuscript Confidentiality</h2>
+    <p style="color: var(--text-secondary); font-size: var(--text-base); line-height: 1.6; margin-bottom: var(--space-4);">
+      We respect intellectual property and unpublished research. When you upload a manuscript (PDF or Word document) or paste a reference list:
+    </p>
+    <ul style="color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.8; margin-left: var(--space-5);">
+      <li><strong>Zero manuscript retention:</strong> Uploaded files exist only in memory during text parsing and are immediately deleted. No copies are archived.</li>
+      <li><strong>No AI model training:</strong> Your manuscripts, abstracts, and reference lists are never used to train language models or shared with third parties.</li>
+      <li><strong>Secure private reports:</strong> Only authenticated account holders can access their reports unless explicitly shared via unguessable ULID links.</li>
+    </ul>
+  </div>
+
+  <div style="text-align: center; padding: var(--space-8) 0;">
+    <h2 style="font-size: var(--text-2xl); font-weight: 700; margin-bottom: var(--space-3);">Ready to verify your research?</h2>
+    <p style="color: var(--text-secondary); margin-bottom: var(--space-6);">Ensure your references are verified against authoritative academic retraction records.</p>
+    <div style="display: flex; gap: var(--space-4); justify-content: center; flex-wrap: wrap;">
+      <a href="{{ url_for('public.check') }}" class="btn-academic-primary">Check References</a>
+      <a href="{{ url_for('public.check', mode='upload') }}" class="btn-academic-secondary">Upload Research Paper</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

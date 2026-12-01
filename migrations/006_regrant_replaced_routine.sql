@@ -1,0 +1,52 @@
+-- ============================================================================
+-- 006_regrant_replaced_routine.sql
+-- ============================================================================
+-- Restores EXECUTE on sp_generate_report, which migration 005 destroyed.
+--
+-- THE BUG. MySQL stores routine privileges in mysql.procs_priv, keyed by
+-- routine NAME, and DROP PROCEDURE deletes that routine's rows along with the
+-- routine. Migration 004 granted:
+--
+--     GRANT EXECUTE ON PROCEDURE ric.sp_generate_report TO 'ric_app';
+--
+-- and migration 005 then opened with:
+--
+--     DROP PROCEDURE IF EXISTS sp_generate_report;
+--
+-- which silently took that grant with it. The procedure was recreated; the
+-- privilege was not. On any database built by running these migrations in
+-- order, the application user therefore could not call the single most
+-- load-bearing routine in the project:
+--
+--     ERROR 1370: execute command denied to user 'ric_web'@'%'
+--                 for routine 'ric.sp_generate_report'
+--
+-- WHY IT WENT UNNOTICED. Nothing warns. Migration 005 applies cleanly, the
+-- procedure is present and correct in information_schema.ROUTINES, every
+-- OTHER routine keeps its grant, and the suite passed. mysql.procs_priv held
+-- four rows where it should have held five, and no test looked at it. The
+-- failure appears only when the application next submits a reference list, so
+-- it surfaced from running the pipeline end to end — and on a rebuilt
+-- database it would have surfaced in the viva demo instead.
+--
+-- WHY THIS IS A NEW MIGRATION rather than a fix to 005. docs/05 §12 forbids
+-- editing an applied migration, and scripts/migrate.py records a checksum per
+-- file, so an edit to 005 would be rejected as a mismatch on every machine
+-- that already ran it. Editing 005 would also not repair this database, where
+-- 005 is already recorded as applied and would never run again. A forward
+-- migration fixes the live database and fresh rebuilds alike: 004 grants, 005
+-- drops and loses it, 006 grants again.
+--
+-- THE STANDING RULE, for every future migration that replaces a routine:
+-- re-grant EXECUTE on it in the same migration that drops it. The guard is
+-- tests/test_grants.py::TestRoutineGrantsSurviveReplacement, which asserts
+-- that every routine the application calls still holds its grant, so the next
+-- DROP that forgets is caught by the suite rather than by a demonstration.
+-- ============================================================================
+
+GRANT EXECUTE ON PROCEDURE ric.sp_generate_report TO 'ric_app';
+
+-- Re-granting to the ROLE is what matters, but a role's privileges are only
+-- picked up by a user at connection time through its default role, so flush to
+-- be certain the running application sees this without a restart.
+FLUSH PRIVILEGES;

@@ -1,0 +1,10 @@
+[project]
+name = "research-integrity-checker"
+version = "0.1.0"
+description = "Research Integrity Checker — pre-submission reference verification platform"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra -q"

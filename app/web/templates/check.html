@@ -1,0 +1,578 @@
+{% extends "base.html" %}
+{% block title %}Check a Research Paper — Research Integrity Checker{% endblock %}
+{% block description %}Upload a manuscript or enter references to verify citations against Retraction Watch, Crossref, and global academic databases.{% endblock %}
+
+{% block content %}
+<section class="section" style="padding-top: var(--space-8); padding-bottom: var(--space-12);">
+  <div class="container" style="max-width: 820px;">
+    
+    {# Header #}
+    <div style="margin-bottom: var(--space-8); text-align: center;">
+      <h1 style="font-size: var(--text-3xl); font-weight: 700; color: var(--text-primary); margin-bottom: var(--space-2);">
+        Verify Research References
+      </h1>
+      <p style="color: var(--text-secondary); font-size: var(--text-base); max-width: 620px; margin: 0 auto; line-height: 1.6;">
+        Upload your manuscript or paste reference lists to detect retracted publications, evaluate venue integrity, and uncover citation chain risks.
+      </p>
+    </div>
+
+    {# Diagnostic / Error Banners #}
+    {% if upload_error %}
+      <div class="banner banner--warning" style="margin-bottom: var(--space-6);">
+        <span class="banner__icon" aria-hidden="true">!</span>
+        <div>
+          <strong>Document upload problem:</strong>
+          <p style="margin-top: var(--space-1); font-size: var(--text-sm);">{{ upload_error }}</p>
+        </div>
+      </div>
+    {% elif section_not_found %}
+      <div class="banner banner--warning" style="margin-bottom: var(--space-6);">
+        <span class="banner__icon" aria-hidden="true">!</span>
+        <div>
+          <strong>Could not locate reference section:</strong>
+          <p style="margin-top: var(--space-1); font-size: var(--text-sm);">{{ section_not_found }}</p>
+          <p style="margin-top: var(--space-2); font-size: var(--text-xs); color: var(--text-secondary);">
+            Ensure your document has a clear heading such as <em>References</em>, <em>Bibliography</em>, or <em>Works Cited</em>, or switch to the "Enter References" tab.
+          </p>
+        </div>
+      </div>
+    {% elif extraction_failed %}
+      <div class="banner banner--warning" style="margin-bottom: var(--space-6);">
+        <span class="banner__icon" aria-hidden="true">!</span>
+        <div>
+          <strong>No references could be parsed:</strong>
+          <p style="margin-top: var(--space-1); font-size: var(--text-sm);">{{ extraction_failed }}</p>
+        </div>
+      </div>
+    {% elif pipeline_error %}
+      <div class="banner banner--danger" style="margin-bottom: var(--space-6);">
+        <span class="banner__icon" aria-hidden="true">!</span>
+        <div>
+          <strong>Integrity pipeline error:</strong>
+          <p style="margin-top: var(--space-1); font-size: var(--text-sm);">
+            {{ pipeline_error_detail or "An unexpected issue occurred while analyzing references. Please retry your verification." }}
+          </p>
+          <p style="margin-top: var(--space-2); font-size: var(--text-xs); color: var(--text-secondary);">
+            Your submitted manuscript or reference list has been preserved below so you can resubmit without retyping.
+          </p>
+        </div>
+      </div>
+    {% endif %}
+
+    {% if demo_mode %}
+      <div class="banner banner--neutral" style="margin-bottom: var(--space-6);">
+        <span class="banner__icon" aria-hidden="true">&#9432;</span>
+        <div>
+          <strong>Demonstration Environment Active:</strong>
+          <span style="font-size: var(--text-sm);">
+            Verification operates against the local academic index ({{ "{:,}".format(stats.retraction_count) }} retraction records).
+          </span>
+        </div>
+      </div>
+    {% endif %}
+
+    {# The Main Form with Tab Switching #}
+    <form id="check-form" method="post" enctype="multipart/form-data" class="card" style="padding: var(--space-8); box-shadow: var(--shadow-md);">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+      {# Tab Navigation #}
+      <div class="check-tabs" role="tablist" aria-label="Submission method">
+        <button type="button" class="check-tab-btn" id="tab-btn-upload" role="tab" aria-selected="false" aria-controls="tab-pane-upload">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          Option A: Upload Document
+        </button>
+        <button type="button" class="check-tab-btn" id="tab-btn-paste" role="tab" aria-selected="true" aria-controls="tab-pane-paste">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="4 7 4 4 20 4 20 7"></polyline>
+            <line x1="9" y1="20" x2="15" y2="20"></line>
+            <line x1="12" y1="4" x2="12" y2="20"></line>
+          </svg>
+          Option B: Enter References
+        </button>
+      </div>
+
+      {# Pane A: Upload Document #}
+      <div id="tab-pane-upload" class="tab-pane" role="tabpanel" aria-labelledby="tab-btn-upload" style="display: none;">
+        <label class="upload-dropzone" id="dropzone" for="document">
+          <input type="file" id="document" name="document" accept=".pdf,.docx,.txt,.bib,.ris" style="position: absolute; width: 1px; height: 1px; opacity: 0;">
+          <div class="upload-dropzone__icon">
+            <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+          </div>
+          <div id="dropzone-prompt">
+            <span class="upload-dropzone__primary">Drag & drop your manuscript file here, or <span style="text-decoration: underline; color: var(--accent);">browse</span></span>
+            <span class="upload-dropzone__meta">Maximum file size: 10 MB · Up to 100 pages for PDF manuscripts</span>
+          </div>
+          <div id="dropzone-file-selected" style="display: none; margin-top: var(--space-2);">
+            <div style="display: inline-flex; align-items: center; gap: var(--space-2); background: var(--surface-sunken); padding: var(--space-2) var(--space-4); border-radius: var(--radius-full); border: 1px solid var(--border-strong);">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--verdict-clean)" stroke-width="2">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+              <strong id="selected-file-name" style="color: var(--text-primary); font-size: var(--text-sm);">filename.pdf</strong>
+              <span id="selected-file-size" style="color: var(--text-tertiary); font-size: var(--text-xs);">(1.2 MB)</span>
+            </div>
+          </div>
+          <div class="format-pills">
+            <span class="format-pill">PDF</span>
+            <span class="format-pill">DOCX</span>
+            <span class="format-pill">TXT</span>
+            <span class="format-pill">BibTeX</span>
+            <span class="format-pill">RIS</span>
+          </div>
+        </label>
+      </div>
+
+      {# Pane B: Enter References #}
+      <div id="tab-pane-paste" class="tab-pane" role="tabpanel" aria-labelledby="tab-btn-paste">
+        <div class="field">
+          <label class="field__label" for="references" style="font-weight: 600; color: var(--text-primary); margin-bottom: var(--space-2);">
+            Paste Reference Citations or DOIs
+          </label>
+          <textarea class="textarea" id="references" name="references" style="min-height: 240px; font-family: var(--font-mono, monospace); font-size: var(--text-sm); line-height: 1.6;"
+                    placeholder="Paste your references here. Accepted formats:
+• DOIs (e.g., 10.1038/nature12373 or https://doi.org/10.1016/j.cell...)
+• Numbered citations: [1] Author et al., Title, Journal, 2021
+• Standard author-year entries: Smith, J. (2020). Machine learning...
+• Complete BibTeX or RIS entries
+• Or paste your full manuscript — references are extracted automatically."
+                    aria-describedby="ref-count ref-privacy">{{ raw_references }}</textarea>
+        </div>
+
+        <p class="field__hint" id="ref-count" aria-live="polite" style="margin-top: var(--space-2); font-size: var(--text-xs); color: var(--text-tertiary);">
+          <span data-ref-count>{% if reference_count %}Detected: {{ reference_count }} references{% endif %}</span>
+        </p>
+      </div>
+
+      {# Traversal Depth Options #}
+      <div style="margin-top: var(--space-6); padding-top: var(--space-6); border-top: 1px solid var(--border);">
+        <label class="field__label" style="font-weight: 600; color: var(--text-primary); margin-bottom: var(--space-3); display: block;">
+          Citation Traversal Depth
+        </label>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-3);">
+          <label class="radio-card" style="cursor: pointer;">
+            <input type="radio" name="depth" value="2" {% if depth != '3' %}checked{% endif %}>
+            <span class="radio-card__body">
+              <span class="radio-card__title" style="font-weight: 600;">Standard Analysis — 2 Levels</span>
+              <span class="radio-card__meta" style="font-size: var(--text-xs); color: var(--text-secondary);">
+                Recommended. Evaluates your direct references plus their immediate citations.
+              </span>
+            </span>
+          </label>
+          <label class="radio-card" style="cursor: pointer;">
+            <input type="radio" name="depth" value="3" {% if depth == '3' %}checked{% endif %}>
+            <span class="radio-card__body">
+              <span class="radio-card__title" style="font-weight: 600;">Deep Traversal — 3 Levels</span>
+              <span class="radio-card__meta" style="font-size: var(--text-xs); color: var(--text-secondary);">
+                Expands multi-level citation trees on flagged branches to uncover second-order retractions.
+              </span>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      {# Confidentiality Notice #}
+      <p class="field__hint" id="ref-privacy" style="margin-top: var(--space-5); font-size: var(--text-xs); color: var(--text-tertiary); display: flex; align-items: center; gap: var(--space-2);">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+        Confidentiality guaranteed: manuscripts are parsed in memory and never stored or retained.
+      </p>
+
+      {# 5-Stage Verification Progress Indicator #}
+      <div id="submission-progress-card" class="card" style="display: none; margin-top: var(--space-6); background: var(--surface-alt); border-left: 4px solid var(--accent); padding: var(--space-6);">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-4);">
+          <div style="display: flex; align-items: center; gap: var(--space-3);">
+            <span class="spinner" style="display: inline-block; width: 1.25rem; height: 1.25rem; border: 2.5px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite;"></span>
+            <strong id="progress-heading" style="font-size: var(--text-base); color: var(--text-primary);">Verifying research references...</strong>
+          </div>
+          <span id="progress-percent-label" style="font-family: var(--font-mono); font-size: var(--text-sm); font-weight: 600; color: var(--accent);">10%</span>
+        </div>
+
+        <div style="width: 100%; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; margin-bottom: var(--space-4);">
+          <div id="progress-bar-fill" style="width: 10%; height: 100%; background: var(--accent); transition: width 0.35s ease;"></div>
+        </div>
+
+        {# Granular Counters #}
+        <div id="progress-stats-bar" style="display: none; margin-bottom: var(--space-4); padding: var(--space-2) var(--space-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--text-xs); color: var(--text-secondary); display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: center;">
+          <span id="stat-processed">Processed: <strong>0</strong></span>
+          <span id="stat-total">Total: <strong>0</strong></span>
+          <span id="stat-verified">Verified: <strong>0</strong></span>
+          <span id="stat-remaining">Remaining: <strong>0</strong></span>
+        </div>
+
+        <ol id="progress-steps-list" style="list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: var(--space-3); font-size: var(--text-sm);">
+          <li id="pstep-1" class="pstep" style="display: flex; align-items: center; gap: var(--space-3); color: var(--text-secondary);">
+            <span class="pstep-icon" style="display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; font-size: 0.75rem; background: var(--surface-sunken); color: var(--text-tertiary); font-weight: 600; border: 1px solid var(--border);">1</span>
+            <span class="pstep-text">Extracting references</span>
+          </li>
+          <li id="pstep-2" class="pstep" style="display: flex; align-items: center; gap: var(--space-3); color: var(--text-secondary);">
+            <span class="pstep-icon" style="display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; font-size: 0.75rem; background: var(--surface-sunken); color: var(--text-tertiary); font-weight: 600; border: 1px solid var(--border);">2</span>
+            <span class="pstep-text">Identifying research papers</span>
+          </li>
+          <li id="pstep-3" class="pstep" style="display: flex; align-items: center; gap: var(--space-3); color: var(--text-secondary);">
+            <span class="pstep-icon" style="display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; font-size: 0.75rem; background: var(--surface-sunken); color: var(--text-tertiary); font-weight: 600; border: 1px solid var(--border);">3</span>
+            <span class="pstep-text">Examining citation relationships</span>
+          </li>
+          <li id="pstep-4" class="pstep" style="display: flex; align-items: center; gap: var(--space-3); color: var(--text-secondary);">
+            <span class="pstep-icon" style="display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; font-size: 0.75rem; background: var(--surface-sunken); color: var(--text-tertiary); font-weight: 600; border: 1px solid var(--border);">4</span>
+            <span class="pstep-text">Checking retraction records & registries</span>
+          </li>
+          <li id="pstep-5" class="pstep" style="display: flex; align-items: center; gap: var(--space-3); color: var(--text-secondary);">
+            <span class="pstep-icon" style="display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; font-size: 0.75rem; background: var(--surface-sunken); color: var(--text-tertiary); font-weight: 600; border: 1px solid var(--border);">5</span>
+            <span class="pstep-text">Preparing your integrity report</span>
+          </li>
+        </ol>
+
+        {# Notice if processing takes longer than 15s #}
+        <div id="progress-delay-notice" style="display: none; margin-top: var(--space-4); padding: var(--space-3); background: rgba(59, 130, 246, 0.08); border-left: 3px solid #3B82F6; border-radius: var(--radius-sm); font-size: var(--text-xs); color: var(--text-secondary);">
+          <strong>Extensive Bibliography Analysis:</strong> Connecting with multi-database citation graphs and retraction registries. Larger manuscripts with extensive bibliographies may take up to a minute to verify thoroughly.
+        </div>
+
+        {# Error Alert Container #}
+        <div id="progress-error-alert" style="display: none; margin-top: var(--space-4); padding: var(--space-4); background: rgba(239, 68, 68, 0.08); border-left: 4px solid #EF4444; border-radius: var(--radius-sm); color: #B91C1C; font-size: var(--text-sm);">
+        </div>
+      </div>
+
+      {# Action Button #}
+      <div style="margin-top: var(--space-6); display: flex; justify-content: flex-end;">
+        <button id="run-check-btn" class="btn-academic-primary" type="submit" style="padding: 0.75rem 1.75rem; font-size: var(--text-base);">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: var(--space-2);">
+            <polyline points="9 11 12 14 22 4"></polyline>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+          </svg>
+          Check References
+        </button>
+      </div>
+    </form>
+
+    {# Info Callout #}
+    <div class="card" style="margin-top: var(--space-8); background: var(--surface-alt); padding: var(--space-6);">
+      <h3 style="font-size: var(--text-base); font-weight: 600; margin-bottom: var(--space-2);">What ensures the highest matching accuracy?</h3>
+      <p style="color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.6; margin: 0;">
+        Digital Object Identifiers (DOIs) provide 100% deterministic matching. For citations without a DOI, our bibliographic matching engine performs fuzzy reconciliation across author, title, and venue metadata with a conservative 82% confidence threshold before validating retraction status.
+      </p>
+    </div>
+
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    // Tab switching logic
+    var tabUploadBtn = document.getElementById('tab-btn-upload');
+    var tabPasteBtn = document.getElementById('tab-btn-paste');
+    var paneUpload = document.getElementById('tab-pane-upload');
+    var panePaste = document.getElementById('tab-pane-paste');
+    var fileInput = document.getElementById('document');
+    var textarea = document.getElementById('references');
+    var dropzone = document.getElementById('dropzone');
+    var promptEl = document.getElementById('dropzone-prompt');
+    var selectedEl = document.getElementById('dropzone-file-selected');
+    var fileNameEl = document.getElementById('selected-file-name');
+    var fileSizeEl = document.getElementById('selected-file-size');
+
+    function selectTab(tab) {
+      if (tab === 'upload') {
+        tabUploadBtn.classList.add('active');
+        tabUploadBtn.setAttribute('aria-selected', 'true');
+        tabPasteBtn.classList.remove('active');
+        tabPasteBtn.setAttribute('aria-selected', 'false');
+        paneUpload.style.display = 'block';
+        panePaste.style.display = 'none';
+      } else {
+        tabPasteBtn.classList.add('active');
+        tabPasteBtn.setAttribute('aria-selected', 'true');
+        tabUploadBtn.classList.remove('active');
+        tabUploadBtn.setAttribute('aria-selected', 'false');
+        panePaste.style.display = 'block';
+        paneUpload.style.display = 'none';
+      }
+    }
+
+    if (tabUploadBtn && tabPasteBtn) {
+      tabUploadBtn.addEventListener('click', function () { selectTab('upload'); });
+      tabPasteBtn.addEventListener('click', function () { selectTab('paste'); });
+
+      // Check URL query parameters for ?mode=upload
+      var urlParams = new URLSearchParams(window.location.search);
+      if (urlParams.get('mode') === 'upload') {
+        selectTab('upload');
+      } else {
+        selectTab('paste');
+      }
+    }
+
+    // Drag and drop handling
+    if (dropzone && fileInput) {
+      ['dragenter', 'dragover'].forEach(function (eventName) {
+        dropzone.addEventListener(eventName, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          dropzone.classList.add('dragover');
+        }, false);
+      });
+
+      ['dragleave', 'drop'].forEach(function (eventName) {
+        dropzone.addEventListener(eventName, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          dropzone.classList.remove('dragover');
+        }, false);
+      });
+
+      dropzone.addEventListener('drop', function (e) {
+        var dt = e.dataTransfer;
+        var files = dt.files;
+        if (files && files.length > 0) {
+          fileInput.files = files;
+          updateFileDisplay(files[0]);
+        }
+      });
+
+      fileInput.addEventListener('change', function () {
+        if (fileInput.files && fileInput.files.length > 0) {
+          updateFileDisplay(fileInput.files[0]);
+        }
+      });
+
+      function updateFileDisplay(file) {
+        if (!file) return;
+        if (fileNameEl) fileNameEl.textContent = file.name;
+        if (fileSizeEl) {
+          var sizeMB = (file.size / (1024 * 1024)).toFixed(2);
+          fileSizeEl.textContent = '(' + sizeMB + ' MB)';
+        }
+        if (selectedEl) selectedEl.style.display = 'block';
+        if (promptEl) promptEl.style.display = 'none';
+      }
+    }
+
+    // Reference counter for textarea
+    var output = document.querySelector('[data-ref-count]');
+    var HEADING = /^[ \t]*(?:#{1,6}\s*)?(?:(?:section|chapter)\s+)?(?:[0-9]{1,2}|[IVXLC]{1,6})?[.):]?[ \t]*(?:\*{1,2})?(?:references?|bibliography|works\s+cited|literature\s+cited|reference\s+list|list\s+of\s+references)(?:\*{1,2})?[ \t]*[:.—-]?[ \t]*$/i;
+
+    function count() {
+      if (!textarea || !output) return;
+      var lines = textarea.value.split(/\r?\n/);
+      var start = 0;
+      for (var i = 0; i < lines.length; i++) {
+        if (lines[i].trim().length <= 60 && HEADING.test(lines[i])) {
+          start = i + 1;
+        }
+      }
+      var n = lines.slice(start)
+        .map(function (l) { return l.trim(); })
+        .filter(function (l) { return l.length > 0; }).length;
+
+      if (!textarea.value.trim()) {
+        output.textContent = '';
+      } else if (start > 0) {
+        output.textContent = 'Found a References heading · about ' + n + ' line' + (n === 1 ? '' : 's') + ' after it';
+      } else {
+        output.textContent = 'About ' + n + ' line' + (n === 1 ? '' : 's');
+      }
+    }
+
+    if (textarea) {
+      textarea.addEventListener('input', count);
+      count();
+    }
+
+    // Honest Real-Time Verification Progress via Live Status Polling
+    var form = document.getElementById('check-form');
+    var submitBtn = document.getElementById('run-check-btn');
+    var progressCard = document.getElementById('submission-progress-card');
+    var progressFill = document.getElementById('progress-bar-fill');
+    var progressLabel = document.getElementById('progress-percent-label');
+
+    if (form && progressCard) {
+      form.addEventListener('submit', function (e) {
+        var hasText = textarea && textarea.value.trim().length > 0;
+        var hasFile = fileInput && fileInput.files && fileInput.files.length > 0;
+
+        if (!hasText && !hasFile) return;
+
+        // Prevent full page navigation: submit via AJAX to receive status URL and poll honest progress
+        e.preventDefault();
+
+        // Prevent duplicate submissions
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.innerHTML = 'Verifying References... <span class="spinner" style="display:inline-block;width:1rem;height:1rem;border:2px solid currentColor;border-top-color:transparent;border-radius:50%;animation:spin 0.8s linear infinite;vertical-align:middle;margin-left:0.5rem;"></span>';
+        }
+
+        progressCard.style.display = 'block';
+        progressCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+        var headingEl = document.getElementById('progress-heading');
+        var fillEl = document.getElementById('progress-bar-fill');
+        var labelEl = document.getElementById('progress-percent-label');
+        var delayNotice = document.getElementById('progress-delay-notice');
+        var errorAlert = document.getElementById('progress-error-alert');
+        var statsBar = document.getElementById('progress-stats-bar');
+
+        if (errorAlert) errorAlert.style.display = 'none';
+        if (delayNotice) delayNotice.style.display = 'none';
+
+        var stepIds = ['pstep-1', 'pstep-2', 'pstep-3', 'pstep-4', 'pstep-5'];
+
+        function setStepState(activeIdx) {
+          stepIds.forEach(function (id, idx) {
+            var step = document.getElementById(id);
+            if (!step) return;
+            var icon = step.querySelector('.pstep-icon');
+            if (idx < activeIdx) {
+              step.style.color = 'var(--text-primary)';
+              step.style.fontWeight = '600';
+              if (icon) {
+                icon.style.background = 'var(--accent)';
+                icon.style.color = '#FFFFFF';
+                icon.innerHTML = '&#10003;';
+              }
+            } else if (idx === activeIdx) {
+              step.style.color = 'var(--text-primary)';
+              step.style.fontWeight = '600';
+              if (icon) {
+                icon.style.background = 'var(--accent)';
+                icon.style.color = '#FFFFFF';
+                icon.innerHTML = (idx + 1).toString();
+              }
+            } else {
+              step.style.color = 'var(--text-secondary)';
+              step.style.fontWeight = 'normal';
+              if (icon) {
+                icon.style.background = 'var(--surface-sunken)';
+                icon.style.color = 'var(--text-tertiary)';
+                icon.innerHTML = (idx + 1).toString();
+              }
+            }
+          });
+        }
+
+        // Initialize state
+        setStepState(0);
+        if (fillEl) fillEl.style.width = '12%';
+        if (labelEl) labelEl.textContent = '12%';
+        if (headingEl) headingEl.textContent = 'Reading document and extracting references...';
+
+        var delayTimer = setTimeout(function () {
+          if (delayNotice) delayNotice.style.display = 'block';
+        }, 15000);
+
+        function showError(msg) {
+          clearTimeout(delayTimer);
+          if (headingEl) headingEl.textContent = 'Verification encountered an issue';
+          if (errorAlert) {
+            errorAlert.textContent = msg;
+            errorAlert.style.display = 'block';
+          }
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: var(--space-2);"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg> Check References';
+          }
+        }
+
+        var formData = new FormData(form);
+        fetch(form.action, {
+          method: 'POST',
+          body: formData,
+          headers: {
+            'X-Requested-With': 'XMLHttpRequest'
+          }
+        })
+        .then(function (res) {
+          if (!res.ok) {
+            return res.json().then(function (errData) {
+              throw new Error(errData.detail || errData.error || 'Submission failed');
+            }).catch(function (e) {
+              throw new Error(e.message || 'Submission failed (' + res.status + ')');
+            });
+          }
+          return res.json();
+        })
+        .then(function (data) {
+          if (!data || !data.status_url) {
+            throw new Error('Invalid server response: missing status URL');
+          }
+          pollStatus(data.status_url);
+        })
+        .catch(function (err) {
+          showError(err.message || 'An error occurred during submission.');
+        });
+
+        function pollStatus(url) {
+          var pollInterval = setInterval(function () {
+            fetch(url, { headers: { 'Accept': 'application/json' } })
+              .then(function (res) { return res.json(); })
+              .then(function (statusData) {
+                if (!statusData) return;
+
+                var pct = statusData.progress_pct || 15;
+                if (fillEl) fillEl.style.width = pct + '%';
+                if (labelEl) labelEl.textContent = pct + '%';
+                if (headingEl && statusData.detail) headingEl.textContent = statusData.detail;
+
+                // Update real counters
+                if (statsBar && (statusData.total > 0 || statusData.processed > 0)) {
+                  statsBar.style.display = 'flex';
+                  var elP = document.getElementById('stat-processed');
+                  var elT = document.getElementById('stat-total');
+                  var elV = document.getElementById('stat-verified');
+                  var elR = document.getElementById('stat-remaining');
+                  var rem = statusData.remaining != null ? statusData.remaining : Math.max(0, (statusData.total || 0) - (statusData.processed || 0));
+                  if (elP) elP.innerHTML = 'Processed: <strong>' + (statusData.processed || 0) + '</strong>';
+                  if (elT) elT.innerHTML = 'Total: <strong>' + (statusData.total || 0) + '</strong>';
+                  if (elV) elV.innerHTML = 'Verified: <strong>' + (statusData.verified || 0) + '</strong>';
+                  if (elR) elR.innerHTML = 'Remaining: <strong>' + rem + '</strong>';
+                }
+
+                // Reflect honest stage state
+                var stage = statusData.stage || '';
+                if (stage === 'EXTRACTING') {
+                  setStepState(0);
+                } else if (stage === 'MATCHING') {
+                  setStepState(1);
+                } else if (stage === 'SCORING') {
+                  setStepState(2);
+                } else if (stage === 'CHECKING') {
+                  setStepState(3);
+                } else if (stage === 'COMPLETE') {
+                  setStepState(5);
+                }
+
+                // Completion or failure handling
+                if (statusData.status === 'COMPLETE' && statusData.redirect_url) {
+                  clearInterval(pollInterval);
+                  clearTimeout(delayTimer);
+                  if (fillEl) fillEl.style.width = '100%';
+                  if (labelEl) labelEl.textContent = '100%';
+                  setStepState(5);
+                  if (headingEl) headingEl.textContent = 'Report ready. Redirecting to verification results...';
+                  setTimeout(function () {
+                    window.location.href = statusData.redirect_url;
+                  }, 400);
+                } else if (statusData.status === 'FAILED' || statusData.error) {
+                  clearInterval(pollInterval);
+                  showError(statusData.error || statusData.detail || 'Verification pipeline encountered an issue.');
+                }
+              })
+              .catch(function (pollErr) {
+                console.warn('Status poll retry: ', pollErr);
+              });
+          }, 450);
+        }
+      });
+    }
+  })();
+</script>
+{% endblock %}

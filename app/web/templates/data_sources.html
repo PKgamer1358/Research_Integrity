@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% block title %}Data sources — Research Integrity Checker{% endblock %}
+
+{#
+  Attribution and freshness. Required rather than courteous: Retraction Watch
+  asks for citation (docs/03 §2), and DECISIONS.md G2 commits us to publishing
+  the UGC non-affiliation disclaimer on this page specifically.
+#}
+
+{% block content %}
+<section class="section">
+  <div class="container">
+    <div class="prose">
+      <p class="eyebrow">Attribution</p>
+      <h1>Data sources</h1>
+      <p class="lead" style="margin-top: var(--space-3)">
+        Every verdict traces to one of the sources below. Here is what each one
+        provides, under what licence, and how current our copy is.
+      </p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="freshness">
+  <div class="container">
+    <h2>Freshness</h2>
+    <p class="muted prose" style="margin-top: var(--space-3)">
+      Retraction data goes stale, and a tool that quietly serves a stale answer
+      is worse than no tool — because you believe you have checked. So the exact
+      age is stated here and in every report footer.
+    </p>
+
+    {% if stats.available and stats.data_asof %}
+      <div class="{% if stats.data_is_stale %}banner banner--warning{% else %}banner banner--info{% endif %}"
+           style="margin-top: var(--space-6)">
+        <span class="banner__icon" aria-hidden="true">
+          {% if stats.data_is_stale %}!{% else %}&#9432;{% endif %}
+        </span>
+        <div>
+          <strong>
+            Retraction data current as of
+            {{ stats.data_asof.strftime('%d %B %Y') }}
+          </strong>
+          {% if stats.data_age_days is not none %}
+            &middot; {{ stats.data_age_days }}
+            day{{ '' if stats.data_age_days == 1 else 's' }} old
+          {% endif %}
+          {% if stats.data_is_stale %}
+            <p style="margin-top: var(--space-2)">
+              This is more than seven days old. Very recent retractions may not
+              appear in reports generated now.
+            </p>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="stats" style="margin-top: var(--space-8)">
+        <div class="stat">
+          <div class="stat__value">{{ "{:,}".format(stats.retraction_count) }}</div>
+          <div class="stat__label">retraction notices</div>
+        </div>
+        <div class="stat">
+          <div class="stat__value">{{ "{:,}".format(stats.paper_count) }}</div>
+          <div class="stat__label">papers indexed</div>
+        </div>
+        <div class="stat">
+          <div class="stat__value">{{ "{:,}".format(stats.vocabulary_size) }}</div>
+          <div class="stat__label">distinct retraction reasons</div>
+        </div>
+        <div class="stat">
+          <div class="stat__value">{{ "{:,}".format(stats.citation_count) }}</div>
+          <div class="stat__label">citation edges</div>
+        </div>
+      </div>
+    {% else %}
+      <div class="banner banner--neutral" style="margin-top: var(--space-6)">
+        <span class="banner__icon" aria-hidden="true">&#9432;</span>
+        <div>Corpus statistics are temporarily unavailable.</div>
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <h2>Sources and licences</h2>
+
+    <div class="table-wrap" style="margin-top: var(--space-6)">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">Source</th>
+            <th scope="col">What it provides</th>
+            <th scope="col">Licence</th>
+            <th scope="col">Our copy</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Retraction Watch</strong><br>
+                <span class="subtle">via Crossref</span></td>
+            <td>Retraction notices, expressions of concern, corrections,
+                reinstatements, and the controlled vocabulary of reasons</td>
+            <td>Freely reusable; citation requested</td>
+            <td>Full local mirror</td>
+          </tr>
+          <tr>
+            <td><strong>Crossref</strong></td>
+            <td>Bibliographic metadata, DOI resolution, publisher-deposited
+                retraction notices</td>
+            <td>Free reuse</td>
+            <td>Queried live</td>
+          </tr>
+          <tr>
+            <td><strong>OpenAlex</strong></td>
+            <td>Retraction flags and the citation graph that makes chain
+                analysis possible</td>
+            <td>CC0 &mdash; public domain</td>
+            <td>Queried live, results cached</td>
+          </tr>
+          <tr>
+            <td><strong>DOAJ</strong></td>
+            <td>Open-access journal listings, used as a venue legitimacy
+                signal</td>
+            <td>CC0 &mdash; public domain</td>
+            <td>Periodic mirror</td>
+          </tr>
+          <tr>
+            <td><strong>UGC-CARE</strong></td>
+            <td>Journal listing status for the Indian research context</td>
+            <td>Government-published reference list</td>
+            <td>Manual refresh &mdash; no change feed exists</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="container">
+    <div class="prose">
+      <h2>Affiliation and limits</h2>
+
+      {# DECISIONS.md G2 requires this disclaimer on this page. #}
+      <div class="banner banner--warning" style="margin-top: var(--space-6)">
+        <span class="banner__icon" aria-hidden="true">!</span>
+        <div>
+          <strong>We are not affiliated with any of these organisations.</strong>
+          <p style="margin-top: var(--space-2)">
+            This project is not affiliated with, endorsed by, or operated by the
+            University Grants Commission, UGC-CARE, Retraction Watch, Crossref,
+            OpenAlex or DOAJ. Listing status is reproduced here as reference data
+            and may be out of date.
+          </p>
+        </div>
+      </div>
+
+      <h3 style="margin-top: var(--space-8)">What we do not claim</h3>
+      <p class="muted" style="margin-top: var(--space-3)">
+        We report what the data says: <em>retracted per Retraction Watch</em>,
+        <em>not listed in UGC-CARE</em>, <em>could not verify</em>. We do not
+        describe any paper or venue as predatory, fraudulent, or guilty of
+        misconduct. Those are conclusions we are not in a position to draw, and
+        a venue's absence from a list is not a claim about that venue's
+        integrity.
+      </p>
+      <p class="muted">
+        Where a listing decision depends on matching a journal name rather than
+        an identifier, that match carries a real error rate, and a venue verdict
+        derived that way is reported with reduced confidence rather than as a
+        definitive answer.
+      </p>
+
+      <h3 style="margin-top: var(--space-8)">Reporting an error</h3>
+      <p class="muted" style="margin-top: var(--space-3)">
+        If a verdict looks wrong, it may well be. Retraction data is incomplete,
+        matching is imperfect, and listings change. Every result card carries a
+        way to flag it.
+      </p>
+    </div>
+  </div>
+</section>
+{% endblock %}

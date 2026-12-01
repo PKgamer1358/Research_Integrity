@@ -1,0 +1,224 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Review queue · Admin · Research Integrity Checker{% endblock %}
+{% block admin_title %}Low-confidence review queue{% endblock %}
+
+{% block admin_subtitle %}
+  <p class="subtle" style="font-size: var(--text-sm); max-width: 46rem">
+    Matches below {{ threshold_percent }}%, reported as
+    <strong>UNVERIFIABLE</strong>. Is the candidate the same work?
+  </p>
+{% endblock %}
+
+{% block admin_content %}
+
+<div class="account-grid" style="margin-bottom: var(--space-6)">
+  <div class="stat-tile">
+    <div class="stat-tile__value">{{ counts.undecided or 0 }}</div>
+    <div class="stat-tile__label">awaiting a decision</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-tile__value">{{ counts.confirmed or 0 }}</div>
+    <div class="stat-tile__label">confirmed</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-tile__value">{{ counts.rejected or 0 }}</div>
+    <div class="stat-tile__label">rejected</div>
+  </div>
+</div>
+
+{#
+  THE POINT OF RECORDING DECISIONS. Each one is a labelled example: a
+  confidence score paired with a human verdict on whether the match was real.
+  docs/06 §3.2 wants the threshold justified with a measured error rate and
+  DECISIONS.md M1 records that as open; this table is how it gets answered.
+  The page shows the numbers — the reviewer does not need the provenance.
+#}
+<h2 style="font-size: var(--text-lg)">Accuracy by confidence band</h2>
+
+{% if evidence %}
+  <table class="admin-table" style="max-width: 34rem; margin-top: var(--space-3)">
+    <thead>
+      <tr>
+        <th scope="col">Confidence band</th>
+        <th scope="col" class="num">Reviewed</th>
+        <th scope="col" class="num">Real</th>
+        <th scope="col" class="num">Wrong</th>
+        <th scope="col" class="num">Correct</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for band in evidence %}
+        <tr>
+          <td class="mono">{{ band.label }}</td>
+          <td class="num">{{ band.reviewed }}</td>
+          <td class="num">{{ band.confirmed }}</td>
+          <td class="num">{{ band.rejected }}</td>
+          <td class="num">{{ "%.0f"|format(band.confirm_rate_percent) }}%</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="subtle" style="font-size: var(--text-xs); margin-top: var(--space-2)">
+    Of the matches scoring in each band, the share that turned out to be real.
+  </p>
+{% else %}
+  {# Stated rather than drawn as an empty chart, which would read as a
+     measurement of zero rather than as no measurement. #}
+  <p class="chain-note" style="margin-top: var(--space-3); max-width: 46rem">
+    No decisions recorded yet — nothing to measure.
+  </p>
+{% endif %}
+
+{# ================= The queue ================= #}
+<h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">
+  {{ 'Every item in the band' if show_decided else 'Awaiting a decision' }}
+</h2>
+{#
+  Ordered lowest-confidence first, not oldest first: a 0.81 match is nearly
+  always right and reviewing it teaches little, while a 0.38 match is usually
+  wrong and is sitting in somebody's report now.
+#}
+<p class="subtle" style="font-size: var(--text-sm)">
+  Lowest confidence first.
+  {% if show_decided %}
+    <a href="{{ url_for('admin.review_queue') }}">Show only undecided</a>
+  {% else %}
+    <a href="{{ url_for('admin.review_queue', show='all') }}">Include decided items</a>
+  {% endif %}
+</p>
+
+{% if not items %}
+  <p class="chain-note" style="margin-top: var(--space-4)">
+    Nothing to review.
+  </p>
+{% endif %}
+
+{% for item in items %}
+  <article class="review-card {{ 'review-card--high' if item.stakes == 'high' }}"
+           style="margin-top: var(--space-4)">
+    <div class="row row--between" style="align-items: baseline; flex-wrap: wrap; gap: var(--space-3)">
+      <div>
+        <strong>{{ item.confidence_percent }}% confidence</strong>
+        <span class="subtle">· {{ item.match_method }}</span>
+        {% if item.candidate_is_retracted %}
+          {#
+            The reviewer is told what confirming would ASSERT. These two cases
+            are not comparable: against a retracted candidate, confirming
+            turns somebody's UNVERIFIABLE into a RETRACTED — an accusation
+            about their work. Against a clean one it only affects coverage.
+          #}
+          <span class="pill pill--critical">candidate is retracted</span>
+        {% endif %}
+        {% if item.latest_decision %}
+          <span class="pill pill--{{ 'ok' if item.latest_decision == 'CONFIRMED' else 'unknown' }}">
+            {{ item.latest_decision }}
+          </span>
+        {% endif %}
+      </div>
+      <div class="subtle" style="font-size: var(--text-xs)">
+        submission {{ item.submission_public_id[:12] if item.submission_public_id else '—' }}
+        · reference {{ item.ref_seq }}
+        {% if item.submitted_at %}
+          · {{ item.submitted_at.strftime('%d %b %Y') }}
+        {% endif %}
+      </div>
+    </div>
+
+    {% if item.candidate_is_retracted %}
+      <p style="font-size: var(--text-sm); margin: var(--space-2) 0 0">
+        Confirming changes this reader's report to <strong>retracted</strong>.
+      </p>
+    {% endif %}
+
+    {# The two strings side by side ARE the review. #}
+    <div class="review-compare">
+      <div class="review-compare__side">
+        <div class="review-compare__label">What was submitted</div>
+        <div class="review-compare__text">{{ item.raw_reference }}</div>
+      </div>
+      <div class="review-compare__side">
+        <div class="review-compare__label">Candidate match</div>
+        <div class="review-compare__text">
+          {{ item.candidate_title or '(no title recorded)' }}
+          {% if item.candidate_year %}<br>{{ item.candidate_year }}{% endif %}
+          {% if item.candidate_doi %}
+            <br><a href="https://doi.org/{{ item.candidate_doi }}"
+                   rel="noopener nofollow">{{ item.candidate_doi }}</a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <div class="row" style="gap: var(--space-3); flex-wrap: wrap; align-items: flex-end">
+      <form method="post" action="{{ url_for('admin.decide') }}"
+            class="row" style="gap: var(--space-2); flex-wrap: wrap; align-items: flex-end">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="submission_id" value="{{ item.submission_id }}">
+        <input type="hidden" name="ref_seq" value="{{ item.ref_seq }}">
+        {% if show_decided %}<input type="hidden" name="show" value="all">{% endif %}
+
+        <label style="font-size: var(--text-xs)">
+          <span class="review-compare__label">Note (optional)</span>
+          <input class="field__input" type="text" name="note" maxlength="500"
+                 style="min-width: 16rem"
+                 placeholder="Why, for whoever reads this later">
+        </label>
+
+        <button type="submit" name="decision" value="CONFIRMED" class="btn">
+          Same work &mdash; confirm
+        </button>
+        <button type="submit" name="decision" value="REJECTED" class="btn">
+          Different work &mdash; reject
+        </button>
+      </form>
+    </div>
+
+    {#
+      Rejecting clears the match so the reference stays honestly unmatched and
+      the candidate is not offered again. Either decision flags the affected
+      report for recomputation rather than editing it underneath its reader —
+      the flash message after submitting says so, which is where it is useful.
+    #}
+  </article>
+{% endfor %}
+
+{# ================= History ================= #}
+{% if history %}
+  <h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">
+    Recent decisions
+  </h2>
+  <table class="admin-table">
+    <thead>
+      <tr>
+        <th scope="col">When</th>
+        <th scope="col">Decision</th>
+        <th scope="col" class="num">Scored</th>
+        <th scope="col">Reference</th>
+        <th scope="col">By</th>
+        <th scope="col">Note</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in history %}
+        <tr>
+          <td>{{ row.reviewed_at.strftime('%d %b %H:%M') if row.reviewed_at else '—' }}</td>
+          <td>{{ row.decision }}</td>
+          <td class="num">
+            {{ "%.0f"|format(row.observed_confidence * 100)
+               if row.observed_confidence is not none else '—' }}%
+          </td>
+          <td>{{ (row.raw_reference or '(reference deleted)')[:70] }}</td>
+          {#
+            A NULL reviewer is a deleted account, not an anonymous decision.
+            match_review.reviewed_by is ON DELETE SET NULL so the judgement
+            survives de-identified — the same resolution the audit log uses.
+          #}
+          <td>{{ row.reviewer_email or '(account deleted)' }}</td>
+          <td>{{ row.note or '' }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endif %}
+
+{% endblock %}

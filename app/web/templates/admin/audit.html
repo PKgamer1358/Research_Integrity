@@ -1,0 +1,106 @@
+{% extends "admin/_layout.html" %}
+{% block title %}Audit log · Admin · Research Integrity Checker{% endblock %}
+{% block admin_title %}Audit log{% endblock %}
+
+{% block admin_subtitle %}
+  <p class="subtle" style="font-size: var(--text-sm); max-width: 46rem">
+    {{ "{:,}".format(total) }} entries, retained for one year. Deleting an
+    account removes the actor from these rows but keeps the entry.
+  </p>
+{% endblock %}
+
+{% block admin_content %}
+
+<form method="get" action="{{ url_for('admin.audit') }}"
+      class="row" style="gap: var(--space-3); flex-wrap: wrap; align-items: flex-end;
+                         margin-bottom: var(--space-5)">
+  {# A GET form, so no CSRF token: it changes nothing, and the filters belong
+     in the URL where they can be shared and bookmarked. #}
+  <label style="font-size: var(--text-xs)">
+    <span class="review-compare__label">Action</span>
+    <select class="field__input" name="action">
+      <option value="">any</option>
+      {% for value in choices.actions %}
+        <option value="{{ value }}" {{ 'selected' if filters.action == value }}>{{ value }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label style="font-size: var(--text-xs)">
+    <span class="review-compare__label">Entity</span>
+    <select class="field__input" name="entity">
+      <option value="">any</option>
+      {% for value in choices.entities %}
+        <option value="{{ value }}" {{ 'selected' if filters.entity == value }}>{{ value }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label style="font-size: var(--text-xs)">
+    <span class="review-compare__label">User id</span>
+    <input class="field__input" type="text" name="user" inputmode="numeric"
+           value="{{ filters.user }}" style="width: 7rem" placeholder="numeric">
+  </label>
+  <label style="font-size: var(--text-xs)">
+    <span class="review-compare__label">From</span>
+    <input class="field__input" type="date" name="from" value="{{ filters['from'] }}">
+  </label>
+  <label style="font-size: var(--text-xs)">
+    <span class="review-compare__label">To</span>
+    <input class="field__input" type="date" name="to" value="{{ filters.to }}">
+  </label>
+  <button type="submit" class="btn">Filter</button>
+  <a class="btn" href="{{ url_for('admin.audit') }}">Clear</a>
+</form>
+
+{% if not entries %}
+  <p class="chain-note">No entries match those filters.</p>
+{% else %}
+  <table class="admin-table">
+    <thead>
+      <tr>
+        <th scope="col">When</th>
+        <th scope="col">Action</th>
+        <th scope="col">Entity</th>
+        <th scope="col">Id</th>
+        <th scope="col">Actor</th>
+        <th scope="col">Detail</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in entries %}
+        <tr>
+          <td>{{ row.created_at.strftime('%d %b %Y %H:%M:%S') if row.created_at else '—' }}</td>
+          <td>{{ row.action }}</td>
+          <td>{{ row.entity or '—' }}</td>
+          <td class="mono">{{ row.entity_id or '—' }}</td>
+          <td>
+            {% if row.user_email %}
+              {{ row.user_email }}
+            {% elif row.user_id %}
+              {# A user_id with no matching email should not occur: the FK is
+                 ON DELETE SET NULL, so a deleted account leaves it NULL. #}
+              <span class="subtle">user {{ row.user_id }}</span>
+            {% else %}
+              <span class="subtle">anonymous or deleted</span>
+            {% endif %}
+          </td>
+          <td>{{ (row.detail or '')[:120] }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <nav class="row" style="gap: var(--space-3); margin-top: var(--space-4)"
+       aria-label="Pagination">
+    {% if page > 1 %}
+      <a class="btn" href="{{ url_for('admin.audit', page=page-1, **filters) }}">
+        &larr; Newer</a>
+    {% endif %}
+    <span class="subtle" style="font-size: var(--text-sm)">Page {{ page }}</span>
+    {% if entries|length == per_page %}
+      <a class="btn" href="{{ url_for('admin.audit', page=page+1, **filters) }}">
+        Older &rarr;</a>
+    {% endif %}
+  </nav>
+{% endif %}
+
+{% endblock %}

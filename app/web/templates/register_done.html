@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Account created · Research Integrity Checker{% endblock %}
+
+{% block content %}
+<section class="section">
+  <div class="container">
+    <div class="card auth-card">
+      <h1 style="font-size: var(--text-2xl); margin-top: 0">Check your email</h1>
+
+      {#
+        THIS PAGE IS SHOWN WHETHER OR NOT THE ADDRESS WAS ALREADY REGISTERED.
+        docs/12 §2 requires registration to be enumeration-resistant: if a
+        duplicate produced a different page, submitting a list of addresses
+        would reveal which of them have accounts here. The wording is
+        deliberately true in both cases.
+      #}
+      <p>
+        If <strong>{{ email }}</strong> was not already registered, the account
+        now exists and you can sign in.
+      </p>
+      <p class="subtle" style="font-size: var(--text-sm)">
+        Email verification is not enabled in this build, so there is nothing to
+        click — you can sign in straight away.
+      </p>
+
+      <p style="margin-top: var(--space-5)">
+        <a class="btn btn--primary" href="{{ url_for('auth.login') }}">Sign in</a>
+      </p>
+    </div>
+  </div>
+</section>
+{% endblock %}

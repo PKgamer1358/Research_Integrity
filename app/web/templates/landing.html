@@ -1,0 +1,239 @@
+{% extends "base.html" %}
+{% block title %}Research Integrity Checker — Academic Reference Verification{% endblock %}
+{% block description %}Verify research references. Identify retracted publications. Make informed academic decisions.{% endblock %}
+
+{% block content %}
+{# ======================================================================
+   HERO SECTION
+   ====================================================================== #}
+<section class="hero-academic">
+  <div class="container hero-academic__inner">
+    <div class="hero-badge">Academic Pre-Submission & Peer-Review Verification</div>
+    <h1 class="hero-academic__title">Research Integrity Checker</h1>
+    <p class="hero-academic__subtitle">
+      Verify research references. Identify retracted publications. Make informed academic decisions.
+    </p>
+
+    <div class="hero-academic__actions">
+      <a href="{{ url_for('public.check') }}" class="btn-academic-primary">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: var(--space-2);">
+          <polyline points="9 11 12 14 22 4"></polyline>
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+        </svg>
+        Check References
+      </a>
+      <a href="{{ url_for('public.check', mode='upload') }}" class="btn-academic-secondary">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: var(--space-2);">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="17 8 12 3 7 8"></polyline>
+          <line x1="12" y1="3" x2="12" y2="15"></line>
+        </svg>
+        Upload Research Paper
+      </a>
+    </div>
+
+    {# Trust metrics with real figures #}
+    <div class="trust-metrics">
+      <div class="trust-metric">
+        <span class="trust-metric__val">{{ "{:,}".format(stats.retraction_count) if stats.retraction_count else "50,000+" }}</span>
+        <span class="trust-metric__lbl">Retraction records indexed</span>
+      </div>
+      <div class="trust-metric">
+        <span class="trust-metric__val">{{ "{:,}".format(stats.paper_count) if stats.paper_count else "Millions" }}</span>
+        <span class="trust-metric__lbl">Academic papers matched</span>
+      </div>
+      <div class="trust-metric">
+        <span class="trust-metric__val">7 Databases</span>
+        <span class="trust-metric__lbl">Global academic indexes</span>
+      </div>
+      <div class="trust-metric">
+        <span class="trust-metric__val">Zero</span>
+        <span class="trust-metric__lbl">Manuscript data retained</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+{# ======================================================================
+   3 FEATURE CARDS
+   ====================================================================== #}
+<section class="section" style="padding-top: var(--space-12); padding-bottom: var(--space-12);">
+  <div class="container">
+    <div style="text-align: center; max-width: 640px; margin: 0 auto var(--space-10);">
+      <h2 style="font-size: var(--text-2xl); font-weight: 700; color: var(--text-primary); margin-bottom: var(--space-2);">
+        Comprehensive Citation Integrity Intelligence
+      </h2>
+      <p style="color: var(--text-secondary); font-size: var(--text-base);">
+        Designed to protect academic manuscripts, grants, and theses from reliance on discredited findings.
+      </p>
+    </div>
+
+    <div class="feature-grid">
+      <div class="feature-card">
+        <div class="feature-icon" style="background: rgba(240, 68, 56, 0.12); color: var(--verdict-retracted);">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+          </svg>
+        </div>
+        <h3>1. Retraction Detection</h3>
+        <p>
+          Cross-match references against Retraction Watch, publisher notices, and Crossref. Flag retracted papers and formal expressions of concern with exact notice dates and reasons.
+        </p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon" style="background: rgba(127, 86, 217, 0.12); color: var(--verdict-chain);">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="6" cy="6" r="3"></circle>
+            <circle cx="18" cy="18" r="3"></circle>
+            <circle cx="6" cy="18" r="3"></circle>
+            <path d="M8.5 7.5L15.5 16.5M6 9v6"></path>
+          </svg>
+        </div>
+        <h3>2. Citation Network Analysis</h3>
+        <p>
+          Examine multi-level citation chains (up to 3 levels) to surface indirect retractions. Trace whether seemingly clean references unknowingly depend on retracted literature.
+        </p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon" style="background: rgba(18, 183, 106, 0.12); color: var(--verdict-clean);">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="16" y1="13" x2="8" y2="13"></line>
+            <line x1="16" y1="17" x2="8" y2="17"></line>
+          </svg>
+        </div>
+        <h3>3. Explainable Integrity Reports</h3>
+        <p>
+          Understand exactly why a paper was flagged. Every verdict provides corroborated source evidence, confidence scores, and an interactive citation graph.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+{# ======================================================================
+   3-STEP PROCESS
+   ====================================================================== #}
+<section class="section" style="background: var(--surface-alt); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding-top: var(--space-12); padding-bottom: var(--space-12);">
+  <div class="container">
+    <div style="text-align: center; max-width: 640px; margin: 0 auto var(--space-10);">
+      <h2 style="font-size: var(--text-2xl); font-weight: 700; color: var(--text-primary); margin-bottom: var(--space-2);">
+        How Research Verification Works
+      </h2>
+      <p style="color: var(--text-secondary); font-size: var(--text-base);">
+        From submitted manuscript to interactive citation integrity report in three clear steps.
+      </p>
+    </div>
+
+    <div class="steps-grid">
+      <div class="step-card">
+        <div class="step-number">Step 1</div>
+        <h3>Upload or Enter References</h3>
+        <p>
+          Submit a manuscript (PDF or Word DOCX) or paste raw citations, DOIs, BibTeX, or RIS bibliographies. References are extracted and parsed automatically.
+        </p>
+      </div>
+
+      <div class="step-card">
+        <div class="step-number">Step 2</div>
+        <h3>Examine Academic Sources</h3>
+        <p>
+          RIC queries seven authoritative databases: Retraction Watch, Crossref, OpenAlex, Europe PMC, PubMed, Semantic Scholar, and OpenAIRE, corroborating findings.
+        </p>
+      </div>
+
+      <div class="step-card">
+        <div class="step-number">Step 3</div>
+        <h3>Review Integrity & Citation Risks</h3>
+        <p>
+          Inspect your overall manuscript risk score, detailed per-reference classifications, and the explainable citation graph with depth-level exploration.
+        </p>
+      </div>
+    </div>
+
+    <div style="text-align: center; margin-top: var(--space-10);">
+      <a href="{{ url_for('public.check') }}" class="btn-academic-primary">
+        Start Verifying References Now →
+      </a>
+    </div>
+  </div>
+</section>
+
+{# ======================================================================
+   THE SEVEN EXPLAINABLE VERDICTS
+   ====================================================================== #}
+<section class="section" id="verdicts" style="padding-top: var(--space-12); padding-bottom: var(--space-12);">
+  <div class="container">
+    <div style="text-align: center; max-width: 680px; margin: 0 auto var(--space-8);">
+      <h2 style="font-size: var(--text-2xl); font-weight: 700; color: var(--text-primary); margin-bottom: var(--space-2);">
+        Precise Academic Classifications, Not Binary Guesses
+      </h2>
+      <p style="color: var(--text-secondary); font-size: var(--text-base);">
+        Unlike simple binary tools, RIC distinguishes between verified clean papers, unverifiable citations, and downstream chain risks.
+      </p>
+    </div>
+
+    <div class="legend">
+      {% for v in verdict_legend %}
+        <div class="legend__item">
+          <span class="chip chip--{{ v.key|lower }}">
+            <span class="chip__icon" aria-hidden="true">{{ v.icon }}</span>
+            {{ v.label }}
+          </span>
+          <p class="legend__desc">{{ v.description }}</p>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+{# ======================================================================
+   METHODOLOGY LIMITATIONS & TRUST
+   ====================================================================== #}
+<section class="section" style="padding-top: var(--space-6); padding-bottom: var(--space-12); background: var(--surface-alt); border-top: 1px solid var(--border);">
+  <div class="container">
+    <div style="text-align: center; max-width: 640px; margin: 0 auto var(--space-8);">
+      <h2 style="font-size: var(--text-2xl); font-weight: 700; color: var(--text-primary); margin-bottom: var(--space-2);">
+        Transparent Research Standards
+      </h2>
+      <p style="color: var(--text-secondary); font-size: var(--text-base);">
+        Clear boundaries that define what our integrity engine validates.
+      </p>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="font-size: var(--text-base); font-weight: 600; margin-bottom: var(--space-2);">Citation Verification, Not Plagiarism</h3>
+        <p style="color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.6;">
+          RIC checks whether the publications you cite have retraction notices, venue concerns, or second-order risks. We do not check for textual plagiarism.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3 style="font-size: var(--text-base); font-weight: 600; margin-bottom: var(--space-2);">Objective Evidence, Not Subjective Judgments</h3>
+        <p style="color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.6;">
+          We report verified facts documented in authoritative academic indexes. An unverified classification indicates absent metadata, not scientific fraud.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3 style="font-size: var(--text-base); font-weight: 600; margin-bottom: var(--space-2);">Explicit Coverage Reporting</h3>
+        <p style="color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.6;">
+          When an upstream publisher or repository lacks reference lists for a citation, we report citation data unavailable rather than falsely presenting an empty chain as clean.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3 style="font-size: var(--text-base); font-weight: 600; margin-bottom: var(--space-2);">Bounded Network Exploration</h3>
+        <p style="color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.6;">
+          Deep traversal explores focused branches up to depth 3 to avoid exponential latency while pinpointing retracted nodes in your intellectual lineage.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}

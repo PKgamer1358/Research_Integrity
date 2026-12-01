@@ -1,0 +1,163 @@
+{#
+  Base layout.
+
+  Jinja2 autoescaping stays ON throughout (docs/16 Phase 5). No `|safe` appears
+  on any user- or API-derived value anywhere in these templates — reference
+  strings come from uploaded manuscripts and are therefore untrusted input.
+
+  Core reading paths work with JavaScript disabled: the report renders fully
+  server-side and JS only enhances (docs/08 §8).
+#}
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Research Integrity Checker{% endblock %}</title>
+  <meta name="description" content="{% block description %}Check your reference list for retracted papers, venue credibility problems, and citation-chain risk — before you submit.{% endblock %}">
+
+  {# Theme colour follows dark academic surface #}
+  <meta name="theme-color" content="#0C111D">
+
+  <link rel="preload" href="{{ url_for('static', filename='css/tokens.css', v=3) }}" as="style">
+  <link rel="preload" href="{{ url_for('static', filename='css/app.css', v=3) }}" as="style">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css', v=3) }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css', v=3) }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container site-header__inner">
+      <a class="brand" href="{{ url_for('public.landing') }}">
+        <svg class="brand__mark" viewBox="0 0 28 28" aria-hidden="true">
+          <rect x="1" y="1" width="26" height="26" rx="7"
+                fill="none" stroke="var(--accent)" stroke-width="1.75"/>
+          <path d="M8 14.5l4 4 8-9" fill="none" stroke="var(--accent)"
+                stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>Research Integrity Checker</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Main">
+        <a href="{{ url_for('public.landing') }}"
+           {% if request.endpoint == 'public.landing' %}aria-current="page"{% endif %}>Home</a>
+        <a href="{{ url_for('public.check') }}"
+           {% if request.endpoint == 'public.check' and request.args.get('mode') != 'upload' %}aria-current="page"{% endif %}>Check a Paper</a>
+        <a href="{{ url_for('public.check', mode='upload') }}"
+           {% if request.endpoint == 'public.check' and request.args.get('mode') == 'upload' %}aria-current="page"{% endif %}>Upload Document</a>
+        <a href="{{ url_for('reports.my_reports') }}"
+           {% if request.endpoint == 'reports.my_reports' %}aria-current="page"{% endif %}>My Reports</a>
+        <a href="{{ url_for('public.how_it_works') }}"
+           {% if request.endpoint == 'public.how_it_works' %}aria-current="page"{% endif %}>How It Works</a>
+        <a href="{{ url_for('public.about') }}"
+           {% if request.endpoint == 'public.about' %}aria-current="page"{% endif %}>About</a>
+
+        <div class="site-nav__user">
+          {% if current_user %}
+            <a href="{{ url_for('account.view') }}"
+               class="nav-user-pill"
+               {% if request.endpoint and request.endpoint.startswith('account.') %}aria-current="page"{% endif %}>
+              <span class="user-avatar" aria-hidden="true">{{ current_user.email[0]|upper }}</span>
+              <span>Account</span>
+            </a>
+            <form method="post" action="{{ url_for('auth.logout') }}" style="display: inline">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button type="submit" class="nav-link-button">Sign out</button>
+            </form>
+          {% else %}
+            <a href="{{ url_for('auth.login') }}"
+               {% if request.endpoint == 'auth.login' %}aria-current="page"{% endif %}>Sign in</a>
+            <a href="{{ url_for('auth.register') }}"
+               class="btn-nav-primary"
+               {% if request.endpoint == 'auth.register' %}aria-current="page"{% endif %}>Register</a>
+          {% endif %}
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    {# Flash messages. role="status" rather than "alert" so a screen reader
+       announces them without interrupting what the user is doing; an error
+       that needs interrupting is rendered inline on the form instead. #}
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="container" style="padding-top: var(--space-4)">
+          {% for category, message in messages %}
+            <p class="flash flash--{{ category }}" role="status">{{ message }}</p>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="site-footer__grid">
+        <div>
+          <h3>Platform</h3>
+          <ul>
+            <li><a href="{{ url_for('public.check') }}">Check a Paper</a></li>
+            <li><a href="{{ url_for('public.check', mode='upload') }}">Upload Document</a></li>
+            <li><a href="{{ url_for('reports.my_reports') }}">My Reports</a></li>
+            <li><a href="{{ url_for('public.about') }}">About Platform</a></li>
+          </ul>
+        </div>
+        <div>
+          <h3>Methodology</h3>
+          <ul>
+            <li><a href="{{ url_for('public.how_it_works') }}#verdicts">Integrity Verdicts</a></li>
+            <li><a href="{{ url_for('public.how_it_works') }}#sources">Multi-Source Verification</a></li>
+            <li><a href="{{ url_for('public.how_it_works') }}#depth">Citation Network Traversal</a></li>
+          </ul>
+        </div>
+        <div>
+          <h3>Academic Sources</h3>
+          <ul>
+            <li><a href="{{ url_for('public.data_sources') }}">Authoritative Databases</a></li>
+            <li><a href="{{ url_for('public.data_sources') }}#freshness">Data Freshness & Provenance</a></li>
+          </ul>
+        </div>
+        <div>
+          <h3>Integrity & Trust</h3>
+          <ul>
+            <li><span>Evidence-based verdicts</span></li>
+            <li><span>Zero manuscript retention</span></li>
+            <li class="subtle">RIC Engine {{ method_version|default('v1') }}</li>
+          </ul>
+        </div>
+      </div>
+
+      {#
+        Attribution block. Retraction Watch asks for citation and UGC-CARE must
+        not be presented as our own dataset.
+        The UGC non-affiliation line is required, not optional.
+      #}
+      <div class="attribution">
+        <p>
+          Retraction records sourced from <strong>Retraction Watch</strong> (via Crossref).
+          Bibliographic metadata and citation networks corroborated across <strong>Crossref</strong>,
+          <strong>OpenAlex</strong> (CC0), <strong>Europe PMC</strong>, <strong>PubMed</strong>, 
+          <strong>Semantic Scholar</strong>, and <strong>OpenAIRE</strong>.
+          Open-access directory coverage via <strong>DOAJ</strong> (CC0).
+          Journal listing reference data from the <strong>UGC-CARE</strong> list.
+        </p>
+        <p>
+          This service is <strong>not affiliated with, endorsed by, or operated by</strong> the University Grants Commission,
+          UGC-CARE, Retraction Watch, Crossref, OpenAlex, Europe PMC, PubMed, Semantic Scholar, OpenAIRE, or DOAJ.
+        </p>
+        <p>
+          Verdicts reflect evidence documented in academic sources — retracted, flagged, or unverifiable. We do not assert
+          misconduct, and unverified status indicates lack of definitive bibliographic corroboration rather than dishonesty.
+        </p>
+      </div>
+    </div>
+  </footer>
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>

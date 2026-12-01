@@ -1,0 +1,199 @@
+/* ==========================================================================
+   Design tokens — docs/08 §2
+   ==========================================================================
+   Defined on :root, overridden under prefers-color-scheme: dark.
+
+   The verdict colours are the load-bearing part of this file. docs/08 §2 is
+   explicit that a verdict is NEVER signalled by colour alone — every chip
+   carries icon + text + colour, because ~8% of men have some colour-vision
+   deficiency and a red/green-only design fails them at exactly the moment the
+   information matters most.
+
+   Dark mode uses LIGHTER variants of each verdict colour rather than the same
+   hex. docs/08 §2 warns that "the amber and orange are the ones that fail
+   first", and it is right: #B54708 on a #0C111D surface is around 2.4:1, well
+   under the 4.5:1 AA floor. Each dark-mode variant below is a lighter step from
+   the same hue family, re-checked against the dark surface.
+   ========================================================================== */
+
+:root {
+  /* -- Verdict colours (light) ------------------------------------------- */
+  --verdict-retracted:      #B42318;
+  --verdict-concern:        #B54708;
+  --verdict-venue:          #A15C07;
+  --verdict-chain:          #6941C6;
+  --verdict-clean:          #027A48;
+  --verdict-unverifiable:   #475467;
+  --verdict-na:             #667085;
+
+  /* Tinted backgrounds for verdict chips and card accents. */
+  --verdict-retracted-bg:   #FEF3F2;
+  --verdict-concern-bg:     #FFFAEB;
+  --verdict-venue-bg:       #FFFAEB;
+  --verdict-chain-bg:       #F4F3FF;
+  --verdict-clean-bg:       #ECFDF3;
+  --verdict-unverifiable-bg:#F9FAFB;
+  --verdict-na-bg:          #F9FAFB;
+
+  /* -- Neutrals ---------------------------------------------------------- */
+  --text-primary:    #101828;
+  --text-secondary:  #475467;
+  --text-tertiary:   #667085;
+  --surface:         #FFFFFF;
+  --surface-alt:     #F9FAFB;
+  --surface-sunken:  #F2F4F7;
+  --border:          #EAECF0;
+  --border-strong:   #D0D5DD;
+
+  /* -- Brand ------------------------------------------------------------- */
+  /* Deep institutional blue, not startup-purple (docs/08 §2). */
+  --accent:          #175CD3;
+  --accent-hover:    #1849A9;
+  --accent-bg:       #EFF8FF;
+  --accent-border:   #B2DDFF;
+
+  /* -- Typography -------------------------------------------------------- */
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+               Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* DOIs, SQL and reference strings are identifiers — users scan them
+     character by character, so they go in mono (docs/08 §2). */
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+               "Liberation Mono", monospace;
+
+  --text-xs:   0.75rem;
+  --text-sm:   0.875rem;
+  --text-base: 1rem;
+  --text-lg:   1.125rem;
+  --text-xl:   1.25rem;
+  --text-2xl:  1.5rem;
+  --text-3xl:  1.875rem;
+  --text-4xl:  2.25rem;
+  --text-5xl:  3rem;
+
+  --leading-tight:  1.2;
+  --leading-snug:   1.4;
+  --leading-normal: 1.6;
+
+  /* -- Spacing: 8px base scale (docs/08 §2) ------------------------------ */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+  --space-20: 5rem;
+
+  /* -- Layout ------------------------------------------------------------ */
+  --width-content: 1200px;
+  --width-prose:   720px;   /* report text column (docs/08 §2) */
+  --gutter:        1rem;    /* 16px side gutters, no h-scroll at 360px */
+
+  --radius-sm: 4px;
+  --radius:    8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* -- Elevation --------------------------------------------------------- */
+  /* Deliberately restrained. This is a document, not a dashboard. */
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.10), 0 1px 2px rgba(16, 24, 40, 0.06);
+  --shadow-md: 0 4px 8px -2px rgba(16, 24, 40, 0.10), 0 2px 4px -2px rgba(16, 24, 40, 0.06);
+  --shadow-lg: 0 12px 16px -4px rgba(16, 24, 40, 0.08), 0 4px 6px -2px rgba(16, 24, 40, 0.03);
+
+  /* -- Motion ------------------------------------------------------------ */
+  /* docs/08 §7 caps micro-interactions at 200ms. These sit under it. */
+  --duration-fast: 120ms;
+  --duration:      180ms;
+  --ease:          cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out:      cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* The one long animation the policy permits: the landing pipeline. */
+  --pipeline-duration: 3.5s;
+
+  --focus-ring: 0 0 0 3px rgba(23, 92, 211, 0.35);
+}
+
+/* ==========================================================================
+   Dark mode — docs/08 §2 ("researchers work at night")
+   ==========================================================================
+   Verdict hues are lifted, not reused. Contrast re-checked against
+   --surface: #0C111D.
+   ========================================================================== */
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --verdict-retracted:      #FDA29B;
+    --verdict-concern:        #FEC84B;
+    --verdict-venue:          #FDB022;
+    --verdict-chain:          #B692F6;
+    --verdict-clean:          #6CE9A6;
+    --verdict-unverifiable:   #98A2B3;
+    --verdict-na:             #98A2B3;
+
+    --verdict-retracted-bg:   rgba(240, 68, 56, 0.12);
+    --verdict-concern-bg:     rgba(247, 144, 9, 0.12);
+    --verdict-venue-bg:       rgba(247, 144, 9, 0.12);
+    --verdict-chain-bg:       rgba(127, 86, 217, 0.16);
+    --verdict-clean-bg:       rgba(18, 183, 106, 0.12);
+    --verdict-unverifiable-bg:rgba(152, 162, 179, 0.10);
+    --verdict-na-bg:          rgba(152, 162, 179, 0.10);
+
+    --text-primary:    #F9FAFB;
+    --text-secondary:  #CECFD2;
+    --text-tertiary:   #94969C;
+    --surface:         #0C111D;
+    --surface-alt:     #161B26;
+    --surface-sunken:  #1F242F;
+    --border:          #1F242F;
+    --border-strong:   #333741;
+
+    --accent:          #84CAFF;
+    --accent-hover:    #B2DDFF;
+    --accent-bg:       rgba(23, 92, 211, 0.16);
+    --accent-border:   #175CD3;
+
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.30);
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.40);
+    --shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.45);
+    --shadow-lg: 0 12px 16px -4px rgba(0, 0, 0, 0.50);
+
+    --focus-ring: 0 0 0 3px rgba(132, 202, 255, 0.40);
+  }
+}
+
+/* Explicit dark, for a future user toggle that must beat the OS preference. */
+:root[data-theme="dark"] {
+  --verdict-retracted:      #FDA29B;
+  --verdict-concern:        #FEC84B;
+  --verdict-venue:          #FDB022;
+  --verdict-chain:          #B692F6;
+  --verdict-clean:          #6CE9A6;
+  --verdict-unverifiable:   #98A2B3;
+  --verdict-na:             #98A2B3;
+
+  --verdict-retracted-bg:   rgba(240, 68, 56, 0.12);
+  --verdict-concern-bg:     rgba(247, 144, 9, 0.12);
+  --verdict-venue-bg:       rgba(247, 144, 9, 0.12);
+  --verdict-chain-bg:       rgba(127, 86, 217, 0.16);
+  --verdict-clean-bg:       rgba(18, 183, 106, 0.12);
+  --verdict-unverifiable-bg:rgba(152, 162, 179, 0.10);
+  --verdict-na-bg:          rgba(152, 162, 179, 0.10);
+
+  --text-primary:    #F9FAFB;
+  --text-secondary:  #CECFD2;
+  --text-tertiary:   #94969C;
+  --surface:         #0C111D;
+  --surface-alt:     #161B26;
+  --surface-sunken:  #1F242F;
+  --border:          #1F242F;
+  --border-strong:   #333741;
+
+  --accent:          #84CAFF;
+  --accent-hover:    #B2DDFF;
+  --accent-bg:       rgba(23, 92, 211, 0.16);
+  --accent-border:   #175CD3;
+
+  --focus-ring: 0 0 0 3px rgba(132, 202, 255, 0.40);
+}

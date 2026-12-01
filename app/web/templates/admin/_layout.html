@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{#
+  Shared chrome for the admin panel. The sub-nav is here rather than in
+  base.html so it never renders for a non-admin — the role check already
+  makes the routes unreachable, but a visible link to a page that 404s is
+  its own kind of confusing.
+#}
+
+{% block content %}
+<section class="section">
+  <div class="container">
+    <header style="margin-bottom: var(--space-5)">
+      <p class="eyebrow">Admin</p>
+      <h1 style="font-size: var(--text-2xl); margin-top: var(--space-1)">
+        {% block admin_title %}Admin{% endblock %}
+      </h1>
+      {% block admin_subtitle %}{% endblock %}
+    </header>
+
+    <nav class="admin-nav" aria-label="Admin sections">
+      <a href="{{ url_for('admin.health') }}"
+         {% if request.endpoint == 'admin.health' %}aria-current="page"{% endif %}>Health</a>
+      <a href="{{ url_for('admin.review_queue') }}"
+         {% if request.endpoint == 'admin.review_queue' %}aria-current="page"{% endif %}>Review queue</a>
+      <a href="{{ url_for('admin.ingest') }}"
+         {% if request.endpoint == 'admin.ingest' %}aria-current="page"{% endif %}>Ingest</a>
+      <a href="{{ url_for('admin.audit') }}"
+         {% if request.endpoint == 'admin.audit' %}aria-current="page"{% endif %}>Audit log</a>
+      <a href="{{ url_for('admin.accounts') }}"
+         {% if request.endpoint == 'admin.accounts' %}aria-current="page"{% endif %}>Accounts</a>
+    </nav>
+
+    {% block admin_content %}{% endblock %}
+  </div>
+</section>
+{% endblock %}

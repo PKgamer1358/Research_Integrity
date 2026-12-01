@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Create an account · Research Integrity Checker{% endblock %}
+{% block description %}Create an account to keep your integrity reports and raise your daily limits.{% endblock %}
+
+{% block content %}
+<section class="section">
+  <div class="container">
+    <div class="card auth-card">
+      <h1 style="font-size: var(--text-2xl); margin-top: 0">Create an account</h1>
+      <p class="subtle" style="font-size: var(--text-sm)">
+        An account keeps your reports for 12 months and raises your limits from
+        3 checks a day to 25, and from 50 references to 300.
+      </p>
+
+      {% if error %}
+        <p class="form-error" role="alert">{{ error }}</p>
+      {% endif %}
+
+      <form method="post" action="{{ url_for('auth.register') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <label class="field">
+          <span class="field__label">Email</span>
+          <input class="field__input" type="email" name="email"
+                 value="{{ email or '' }}" required autocomplete="username"
+                 autofocus inputmode="email">
+        </label>
+
+        <label class="field">
+          <span class="field__label">Display name <span class="subtle">(optional)</span></span>
+          <input class="field__input" type="text" name="display_name"
+                 value="{{ display_name or '' }}" autocomplete="name"
+                 maxlength="255">
+        </label>
+
+        <label class="field">
+          <span class="field__label">Password</span>
+          <input class="field__input" type="password" name="password"
+                 required autocomplete="new-password" minlength="12">
+          {# The rule is stated BEFORE it is enforced, so nobody meets an
+             error they could have avoided. No composition rules, per
+             docs/12 §2 — length beats character classes. #}
+          <span class="field__hint">
+            At least 12 characters. No required symbols or digits — a short
+            phrase of ordinary words is both stronger and easier to remember.
+          </span>
+        </label>
+
+        {# DPDP consent by clear affirmative action, never pre-ticked
+           (docs/12 §7.3). #}
+        <label class="field" style="display: flex; gap: 0.6rem; align-items: flex-start">
+          <input type="checkbox" name="privacy_consent" value="yes" required
+                 style="margin-top: 0.25rem">
+          <span style="font-size: var(--text-sm)">
+            I have read how my data is handled: this service stores my email,
+            the references I submit and the reports built from them for 12
+            months, and I can export or delete all of it at any time from my
+            account page.
+          </span>
+        </label>
+
+        <button type="submit" class="btn btn--primary" style="width: 100%">
+          Create account
+        </button>
+      </form>
+
+      <p style="margin-top: var(--space-5); font-size: var(--text-sm)">
+        Already registered? <a href="{{ url_for('auth.login') }}">Sign in</a>.
+      </p>
+    </div>
+  </div>
+</section>
+{% endblock %}
