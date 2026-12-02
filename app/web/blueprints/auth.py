@@ -203,12 +203,27 @@ def register():
 # Login
 # ---------------------------------------------------------------------------
 
+def _default_home_endpoint(user) -> str:
+    """Return the role-appropriate landing endpoint for an authenticated user."""
+    if user is not None and getattr(user, "is_admin", False):
+        return "admin.health"
+    return "public.dashboard"
+
+
+def _post_login_redirect(next_target: str | None, user) -> str:
+    """Resolve safe post-login redirect, defaulting to the user's role dashboard."""
+    fallback = _default_home_endpoint(user)
+    if next_target in (None, "", "/"):
+        return url_for(fallback)
+    return safe_redirect_target(next_target, fallback)
+
+
 @auth.route("/login", methods=["GET", "POST"])
 def login():
     next_target = request.args.get("next") or request.form.get("next")
 
     if g.current_user is not None:
-        return redirect(safe_redirect_target(next_target, "account.view"))
+        return redirect(_post_login_redirect(next_target, g.current_user))
 
     if request.method == "GET":
         return render_template("login.html", next=next_target)
@@ -226,12 +241,14 @@ def login():
         ), 429
 
     conn = _connect_or_503()
+    logged_in_user = None
     try:
         token, _user_id = auth_service.login(
             conn, email=email, password=password,
             ip=_client_ip(), user_agent=request.headers.get("User-Agent"),
             secret=_config().secret_key,
         )
+        logged_in_user = auth_service.resolve_session(conn, token)
     except InvalidCredentials as exc:
         return render_template(
             "login.html", next=next_target, email=request.form.get("email", ""),
@@ -255,7 +272,7 @@ def login():
     session.clear()
 
     response = make_response(
-        redirect(safe_redirect_target(next_target, "account.view"))
+        redirect(_post_login_redirect(next_target, logged_in_user))
     )
     return _set_session_cookie(response, token)
 
@@ -282,7 +299,7 @@ def logout():
             conn.close()
 
     session.clear()
-    response = make_response(redirect(url_for("public.landing")))
+    response = make_response(redirect(url_for("auth.login")))
     # delete_cookie must repeat path and the security flags, or the browser
     # may treat it as a different cookie and leave the original in place.
     response.delete_cookie(

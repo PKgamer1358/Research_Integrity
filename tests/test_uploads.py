@@ -515,6 +515,24 @@ class TestDeletion:
             app = create_app()
         except Exception as exc:
             pytest.skip(f"cannot build app: {type(exc).__name__}")
+
+        from datetime import datetime, timezone
+        from flask import g
+        from app.services.auth_service import CurrentUser
+
+        def _inject_user():
+            g.current_user = CurrentUser(
+                user_id=1,
+                public_id="U_TEST_UPLOAD",
+                email="upload@university.edu",
+                display_name="Uploader",
+                role="user",
+                is_email_verified=True,
+                session_id=1,
+                session_created_at=datetime.now(timezone.utc),
+            )
+
+        app.before_request_funcs[None].insert(2, _inject_user)
         return app.test_client(), tmp_path / "quarantine"
 
     def test_nothing_remains_after_a_successful_upload(self, client, paper_pdf):

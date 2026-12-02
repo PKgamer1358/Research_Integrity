@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · Research Integrity Checker{% endblock %}
+{% block description %}Your research integrity overview, quick actions, and recent reports.{% endblock %}
+
+{% block content %}
+<section class="section" style="padding-top: var(--space-8); padding-bottom: var(--space-12);">
+  <div class="container">
+    <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: var(--space-4); margin-bottom: var(--space-8);">
+      <div>
+        <p class="eyebrow">Dashboard</p>
+        <h1 style="font-size: var(--text-3xl); font-weight: 700; color: var(--text-primary); margin: var(--space-1) 0;">
+          Welcome back, {{ current_user.name_or_email }}
+        </h1>
+        <p class="subtle" style="font-size: var(--text-sm); margin: 0;">
+          Verification overview and recent integrity reports.
+        </p>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: var(--space-3);">
+        <a href="{{ url_for('public.check') }}" class="btn-academic-primary">Check References</a>
+        <a href="{{ url_for('reports.my_reports') }}" class="btn-academic-secondary">My Reports</a>
+      </div>
+    </div>
+
+    <div class="account-grid" style="margin-bottom: var(--space-6);">
+      <div class="stat-tile">
+        <div class="stat-tile__value">{{ "{:,}".format(dash_stats.total_documents) }}</div>
+        <div class="stat-tile__label">Documents Checked</div>
+      </div>
+      <div class="stat-tile">
+        <div class="stat-tile__value">{{ "{:,}".format(dash_stats.total_references) }}</div>
+        <div class="stat-tile__label">References Examined</div>
+      </div>
+      <div class="stat-tile">
+        <div class="stat-tile__value" style="{{ 'color: var(--verdict-retracted);' if dash_stats.retracted_references > 0 else '' }}">
+          {{ "{:,}".format(dash_stats.retracted_references) }}
+        </div>
+        <div class="stat-tile__label">Retracted References</div>
+      </div>
+      <div class="stat-tile">
+        <div class="stat-tile__value" style="{{ 'color: var(--verdict-venue);' if dash_stats.unverifiable_references > 0 else '' }}">
+          {{ "{:,}".format(dash_stats.unverifiable_references) }}
+        </div>
+        <div class="stat-tile__label">Unverifiable References</div>
+      </div>
+    </div>
+
+    {% if dash_stats.total_references > 0 %}
+      {% set total = dash_stats.total_references %}
+      {% set clean_pct = (dash_stats.clean_references * 100.0 / total) %}
+      {% set ret_pct = (dash_stats.retracted_references * 100.0 / total) %}
+      {% set unv_pct = (dash_stats.unverifiable_references * 100.0 / total) %}
+      {% set other_pct = (dash_stats.other_flagged * 100.0 / total) %}
+      <div class="card" style="margin-bottom: var(--space-6);">
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--space-2);">
+          <h2 style="font-size: var(--text-base); font-weight: 600; margin: 0;">Reference Verification Breakdown</h2>
+          <span class="subtle" style="font-size: var(--text-xs);">{{ "{:,}".format(total) }} total references</span>
+        </div>
+        <div style="height: 10px; border-radius: 999px; background: var(--surface-sunken); overflow: hidden; display: flex; margin: var(--space-4) 0 var(--space-3);" role="img" aria-label="Reference verdict distribution">
+          {% if clean_pct > 0 %}<div style="width: {{ '%.2f'|format(clean_pct) }}%; background: var(--verdict-clean);" title="Clean"></div>{% endif %}
+          {% if ret_pct > 0 %}<div style="width: {{ '%.2f'|format(ret_pct) }}%; background: var(--verdict-retracted);" title="Retracted"></div>{% endif %}
+          {% if other_pct > 0 %}<div style="width: {{ '%.2f'|format(other_pct) }}%; background: var(--verdict-venue);" title="Flagged / Chain"></div>{% endif %}
+          {% if unv_pct > 0 %}<div style="width: {{ '%.2f'|format(unv_pct) }}%; background: var(--verdict-unverifiable);" title="Unverifiable"></div>{% endif %}
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: var(--space-5); font-size: var(--text-xs); color: var(--text-secondary);">
+          <span><strong style="color: var(--verdict-clean);">&#9679;</strong> Clean: {{ dash_stats.clean_references }}</span>
+          <span><strong style="color: var(--verdict-retracted);">&#9679;</strong> Retracted: {{ dash_stats.retracted_references }}</span>
+          <span><strong style="color: var(--verdict-venue);">&#9679;</strong> Flagged / Chain: {{ dash_stats.other_flagged }}</span>
+          <span><strong style="color: var(--verdict-unverifiable);">&#9679;</strong> Unverifiable: {{ dash_stats.unverifiable_references }}</span>
+        </div>
+      </div>
+    {% endif %}
+
+    <div class="card" style="padding: 0; overflow: hidden;">
+      <div style="padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center;">
+        <h2 style="font-size: var(--text-lg); font-weight: 600; margin: 0;">Recent Integrity Reports</h2>
+        {% if recent_reports %}
+          <a href="{{ url_for('reports.my_reports') }}" style="font-size: var(--text-sm);">View all &rarr;</a>
+        {% endif %}
+      </div>
+
+      {% if not recent_reports %}
+        <div style="padding: var(--space-8) var(--space-5); text-align: center;">
+          <p class="subtle" style="margin: 0 0 var(--space-4); font-size: var(--text-sm);">
+            No reports yet. Upload a manuscript or paste references to run your first check.
+          </p>
+          <a href="{{ url_for('public.check', mode='upload') }}" class="btn-academic-primary">Upload Document</a>
+        </div>
+      {% else %}
+        <div style="overflow-x: auto;">
+          <table class="my-reports-table">
+            <thead>
+              <tr>
+                <th>Document / Source</th>
+                <th>Date</th>
+                <th>References</th>
+                <th>Retracted</th>
+                <th>Risk Assessment</th>
+                <th style="text-align: right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for rep in recent_reports %}
+                <tr>
+                  <td>
+                    <strong style="color: var(--text-primary);">
+                      {% if rep.source_kind == 'pdf_upload' %}PDF Manuscript
+                      {% elif rep.source_kind == 'docx_upload' %}Word Document
+                      {% else %}Reference List{% endif %}
+                    </strong>
+                    <div class="mono subtle" style="font-size: var(--text-xs);">{{ rep.report_public_id[:12] }}</div>
+                  </td>
+                  <td>{{ rep.created_at.strftime('%b %d, %Y') if rep.created_at else 'Recent' }}</td>
+                  <td>{{ rep.reference_count }}</td>
+                  <td>
+                    {% if rep.retracted_count > 0 %}
+                      <span style="color: var(--verdict-retracted); font-weight: 600;">{{ rep.retracted_count }}</span>
+                    {% else %}
+                      0
+                    {% endif %}
+                  </td>
+                  <td>
+                    <span class="score__band score__band--{{ rep.band_css }}" style="font-size: var(--text-xs); padding: 0.2rem 0.6rem;">
+                      {{ rep.band|capitalize }} ({{ rep.score }})
+                    </span>
+                  </td>
+                  <td style="text-align: right;">
+                    <a href="{{ url_for('reports.view', public_id=rep.report_public_id) }}" class="btn-academic-sm">View Report</a>
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endblock %}

@@ -625,7 +625,7 @@ def load_report(conn, public_id: str,
 
 
 def list_user_reports(conn, user_id: int) -> list[dict]:
-    """Fetch user's reports for the My Reports dashboard."""
+    """Fetch user's reports for the My Reports and Dashboard views."""
     from app.repositories import report_repo as repo
 
     raw = repo.find_reports_for_user(conn, user_id)
@@ -641,8 +641,35 @@ def list_user_reports(conn, user_id: int) -> list[dict]:
             "source_kind": r.get("source_kind") or "paste_text",
             "reference_count": int(r.get("reference_count") or 0),
             "status": r.get("status") or "completed",
+            "retracted_count": int(r.get("n_retracted") or 0),
+            "unverifiable_count": int(r.get("n_unverifiable") or 0),
+            "clean_count": int(r.get("n_clean") or 0),
+            "concern_count": int(r.get("n_concern") or 0),
+            "venue_flag_count": int(r.get("n_venue_flag") or 0),
+            "chain_risk_count": int(r.get("n_chain_risk") or 0),
         })
     return out
+
+
+def summarize_user_dashboard(reports: list[dict]) -> dict:
+    """Compute real aggregate dashboard metrics from the user's reports."""
+    total_documents = len(reports)
+    total_references = sum(r.get("reference_count", 0) for r in reports)
+    retracted_references = sum(r.get("retracted_count", 0) for r in reports)
+    unverifiable_references = sum(r.get("unverifiable_count", 0) for r in reports)
+    clean_references = sum(r.get("clean_count", 0) for r in reports)
+    other_flagged = sum(
+        r.get("concern_count", 0) + r.get("venue_flag_count", 0) + r.get("chain_risk_count", 0)
+        for r in reports
+    )
+    return {
+        "total_documents": total_documents,
+        "total_references": total_references,
+        "retracted_references": retracted_references,
+        "unverifiable_references": unverifiable_references,
+        "clean_references": clean_references,
+        "other_flagged": other_flagged,
+    }
 
 
 def get_sample_report(public_id: str = "R_ACADEMIC_DEMO") -> ReportView:

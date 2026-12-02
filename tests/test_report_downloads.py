@@ -161,9 +161,27 @@ def _rich_report() -> ReportView:
 
 @pytest.fixture
 def client(env):
+    from datetime import timezone
+    from flask import g
+    from app.services.auth_service import CurrentUser
+
     app = create_app()
     app.config["TESTING"] = True
     app.config["WTF_CSRF_ENABLED"] = False
+
+    def _inject_user():
+        g.current_user = CurrentUser(
+            user_id=1,
+            public_id="U_TEST_DL",
+            email="dl@university.edu",
+            display_name="Downloader",
+            role="user",
+            is_email_verified=True,
+            session_id=1,
+            session_created_at=datetime.now(timezone.utc),
+        )
+
+    app.before_request_funcs[None].insert(2, _inject_user)
     with app.test_client() as c:
         yield c
 

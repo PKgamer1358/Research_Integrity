@@ -83,10 +83,27 @@ def _mock_report(items, public_id="R0TESTEXPLAINABLEGRAPH0000", document_title="
 
 @pytest.fixture
 def client():
+    from datetime import timezone
+    from flask import g
     from app import create_app
+    from app.services.auth_service import CurrentUser
 
     app = create_app()
     app.config["TESTING"] = True
+
+    def _inject_user():
+        g.current_user = CurrentUser(
+            user_id=1,
+            public_id="U_TEST_GRAPH",
+            email="graph@university.edu",
+            display_name="Graph Tester",
+            role="user",
+            is_email_verified=True,
+            session_id=1,
+            session_created_at=datetime.now(timezone.utc),
+        )
+
+    app.before_request_funcs[None].insert(2, _inject_user)
     return app.test_client()
 
 

@@ -6,7 +6,10 @@
 <section class="section">
   <div class="container">
     <div class="card auth-card">
-      <h1 style="font-size: var(--text-2xl); margin-top: 0">Sign in</h1>
+      <h1 style="font-size: var(--text-2xl); margin-top: 0; margin-bottom: var(--space-1);">Sign in</h1>
+      <p class="subtle" style="font-size: var(--text-sm); margin-top: 0; margin-bottom: var(--space-5);">
+        Verify references. Protect research integrity.
+      </p>
 
       {% if error %}
         {# One message for every cause — wrong password, unknown address,
@@ -28,26 +31,23 @@
 
         <label class="field">
           <span class="field__label">Password</span>
-          <input class="field__input" type="password" name="password"
-                 required autocomplete="current-password">
+          <div style="position: relative; display: flex; align-items: center;">
+            <input class="field__input" id="login-password" type="password" name="password"
+                   required autocomplete="current-password" style="padding-right: 4rem; width: 100%;">
+            <button type="button" data-toggle-password="login-password" aria-label="Show password"
+                    style="position: absolute; right: 0.5rem; background: transparent; border: none; color: var(--text-secondary); font-size: var(--text-xs); font-weight: 600; cursor: pointer; padding: 0.25rem 0.45rem;">
+              Show
+            </button>
+          </div>
         </label>
 
         <button type="submit" class="btn btn--primary" style="width: 100%">
-          Sign in
+          Sign In
         </button>
       </form>
 
       <p style="margin-top: var(--space-5); font-size: var(--text-sm)">
-        No account? <a href="{{ url_for('auth.register') }}">Create one</a>.
-        You can also
-        <a href="{{ url_for('public.check') }}">check references without one</a>.
-      </p>
-
-      {# Stated plainly rather than hidden, because a user who cannot sign in
-         and finds no way back deserves to know why before they are stuck. #}
-      <p class="subtle" style="font-size: var(--text-xs); margin-top: var(--space-4)">
-        There is no password reset yet — this build sends no email. Keep your
-        password somewhere safe.
+        No account? <a href="{{ url_for('auth.register') }}">Create an account</a>.
       </p>
     </div>
   </div>

@@ -63,10 +63,46 @@ def _stats():
 
 @public.route("/")
 def landing():
+    """Login-first root entry: redirect unauthenticated visitors to /login,
+    and authenticated users to their role-appropriate dashboard."""
+    from flask import g, redirect, url_for
+
+    user = getattr(g, "current_user", None)
+    if user is None:
+        return redirect(url_for("auth.login"))
+    if getattr(user, "is_admin", False):
+        return redirect(url_for("admin.health"))
+    return redirect(url_for("public.dashboard"))
+
+
+@public.route("/dashboard")
+def dashboard():
+    """Authenticated user dashboard with real verification stats and recent reports."""
+    from flask import abort, g, redirect, url_for
+
+    from app.repositories import db
+    from app.services import report_service
+
+    user = getattr(g, "current_user", None)
+    if user is None:
+        return redirect(url_for("auth.login", next="/dashboard"))
+
+    reports = []
+    try:
+        conn = db.connect(autocommit=True)
+        try:
+            reports = report_service.list_user_reports(conn, user.user_id)
+        finally:
+            conn.close()
+    except Exception as exc:
+        logger.warning("dashboard: could not load user reports (%s)", type(exc).__name__)
+        reports = []
+
+    dash_stats = report_service.summarize_user_dashboard(reports)
     return render_template(
-        "landing.html",
-        stats=_stats(),
-        verdict_legend=legend(),
+        "dashboard.html",
+        dash_stats=dash_stats,
+        recent_reports=reports[:8],
     )
 
 
@@ -145,17 +181,45 @@ def check():
     raw = request.form.get("references") or ""
     depth_raw = request.form.get("depth", "2")
 
-    # An uploaded file wins over the textarea: if someone has attached a PDF
-    # the textarea is almost certainly empty or a leftover, and silently
-    # preferring the text would ignore the thing they just dropped in.
     upload = request.files.get("document")
+    has_upload = upload is not None and bool((upload.filename or "").strip())
+    has_text = bool(raw.strip())
     source_kind = None
     upload_name = None
 
-    if upload is not None and (upload.filename or "").strip():
+    if not has_upload and not has_text:
+        msg = "Please upload a document or paste references to continue."
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            from flask import jsonify
+            return jsonify({"status": "VALIDATION_ERROR", "error": msg}), 400
+        return render_template(
+            "check.html", stats=_stats(), submitted=True,
+            reference_count=0, raw_references=raw, depth=depth_raw,
+            upload_error=msg, demo_mode=demo_mode,
+            max_upload_bytes=config.max_upload_bytes,
+            max_pdf_pages=MAX_PDF_PAGES,
+        ), 400
+
+    if has_upload and has_text:
+        msg = "Both a document and pasted references were provided. Please clear one so only a single input is verified."
+        if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            from flask import jsonify
+            return jsonify({"status": "VALIDATION_ERROR", "error": msg}), 400
+        return render_template(
+            "check.html", stats=_stats(), submitted=True,
+            reference_count=0, raw_references=raw, depth=depth_raw,
+            upload_error=msg, demo_mode=demo_mode,
+            max_upload_bytes=config.max_upload_bytes,
+            max_pdf_pages=MAX_PDF_PAGES,
+        ), 400
+
+    if has_upload:
         try:
             raw, upload_name, source_kind = _read_upload(upload, config)
         except _UploadProblem as exc:
+            if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+                from flask import jsonify
+                return jsonify({"status": "VALIDATION_ERROR", "error": str(exc)}), 422
             return render_template(
                 "check.html", stats=_stats(), submitted=True,
                 reference_count=0, raw_references="", depth=depth_raw,
@@ -466,7 +530,7 @@ def about():
 
 @public.route("/upload")
 def upload_redirect():
-    """Convenience redirect to upload tab on check page."""
+    """Convenience redirect to unified Check References page."""
     from flask import redirect, url_for
-    return redirect(url_for("public.check", mode="upload"))
+    return redirect(url_for("public.check"))
 

@@ -41,18 +41,18 @@
       </a>
 
       <nav class="site-nav" aria-label="Main">
-        <a href="{{ url_for('public.landing') }}"
-           {% if request.endpoint == 'public.landing' %}aria-current="page"{% endif %}>Home</a>
-        <a href="{{ url_for('public.check') }}"
-           {% if request.endpoint == 'public.check' and request.args.get('mode') != 'upload' %}aria-current="page"{% endif %}>Check a Paper</a>
-        <a href="{{ url_for('public.check', mode='upload') }}"
-           {% if request.endpoint == 'public.check' and request.args.get('mode') == 'upload' %}aria-current="page"{% endif %}>Upload Document</a>
-        <a href="{{ url_for('reports.my_reports') }}"
-           {% if request.endpoint == 'reports.my_reports' %}aria-current="page"{% endif %}>My Reports</a>
-        <a href="{{ url_for('public.how_it_works') }}"
-           {% if request.endpoint == 'public.how_it_works' %}aria-current="page"{% endif %}>How It Works</a>
-        <a href="{{ url_for('public.about') }}"
-           {% if request.endpoint == 'public.about' %}aria-current="page"{% endif %}>About</a>
+        {% if current_user %}
+          <a href="{{ url_for('admin.health') if current_user.is_admin else url_for('public.dashboard') }}"
+             {% if request.endpoint in ('public.dashboard', 'admin.health') %}aria-current="page"{% endif %}>Dashboard</a>
+          <a href="{{ url_for('public.check') }}"
+             {% if request.endpoint == 'public.check' %}aria-current="page"{% endif %}>Check References</a>
+          <a href="{{ url_for('reports.my_reports') }}"
+             {% if request.endpoint == 'reports.my_reports' %}aria-current="page"{% endif %}>My Reports</a>
+          <a href="{{ url_for('public.how_it_works') }}"
+             {% if request.endpoint == 'public.how_it_works' %}aria-current="page"{% endif %}>How It Works</a>
+          <a href="{{ url_for('public.about') }}"
+             {% if request.endpoint == 'public.about' %}aria-current="page"{% endif %}>About</a>
+        {% endif %}
 
         <div class="site-nav__user">
           {% if current_user %}
@@ -101,8 +101,7 @@
         <div>
           <h3>Platform</h3>
           <ul>
-            <li><a href="{{ url_for('public.check') }}">Check a Paper</a></li>
-            <li><a href="{{ url_for('public.check', mode='upload') }}">Upload Document</a></li>
+            <li><a href="{{ url_for('public.check') }}">Check References</a></li>
             <li><a href="{{ url_for('reports.my_reports') }}">My Reports</a></li>
             <li><a href="{{ url_for('public.about') }}">About Platform</a></li>
           </ul>
@@ -158,6 +157,20 @@
     </div>
   </footer>
 
+  <script>
+    (function () {
+      document.querySelectorAll('[data-toggle-password]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var input = document.getElementById(btn.getAttribute('data-toggle-password'));
+          if (!input) return;
+          var isPw = input.type === 'password';
+          input.type = isPw ? 'text' : 'password';
+          btn.textContent = isPw ? 'Hide' : 'Show';
+          btn.setAttribute('aria-label', isPw ? 'Hide password' : 'Show password');
+        });
+      });
+    })();
+  </script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

@@ -77,9 +77,16 @@ def find_reports_for_user(conn, user_id: int) -> list[dict]:
             SELECT r.report_id, r.public_id AS report_public_id,
                    r.summary_risk_score, r.risk_band, r.created_at,
                    s.submission_id, s.public_id AS submission_public_id,
-                   s.source_kind, s.reference_count, s.status
+                   s.source_kind, s.reference_count, s.status,
+                   COALESCE(v.n_retracted, 0) AS n_retracted,
+                   COALESCE(v.n_unverifiable, 0) AS n_unverifiable,
+                   COALESCE(v.n_clean, 0) AS n_clean,
+                   COALESCE(v.n_concern, 0) AS n_concern,
+                   COALESCE(v.n_venue_flag, 0) AS n_venue_flag,
+                   COALESCE(v.n_chain_risk, 0) AS n_chain_risk
               FROM integrity_report r
               JOIN submission s ON s.submission_id = r.submission_id
+              LEFT JOIN v_report_summary v ON v.report_id = r.report_id
              WHERE s.user_id = %s
              ORDER BY r.created_at DESC
             """,

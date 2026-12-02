@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import logging
 
-from flask import abort, g, redirect, request, session, url_for
+from flask import abort, g, jsonify, redirect, request, session, url_for
 
 from app.services import auth_service
 
@@ -155,10 +155,46 @@ def safe_redirect_target(candidate: str | None, fallback_endpoint: str) -> str:
     return candidate
 
 
+AUTH_EXEMPT_ENDPOINTS = frozenset({
+    "auth.login",
+    "auth.register",
+    "auth.logout",
+    "static",
+    "healthz",
+})
+
+
+def require_auth_by_default():
+    """Enforce login-first access across all protected routes."""
+    if request.endpoint is None or request.endpoint in AUTH_EXEMPT_ENDPOINTS:
+        return None
+    if getattr(g, "current_user", None) is not None:
+        return None
+    if (
+        request.path.endswith("/status")
+        or request.path.endswith("/graph-data")
+        or request.is_json
+        or request.headers.get("X-Requested-With") == "XMLHttpRequest"
+    ):
+        return jsonify({"error": "Authentication required"}), 401
+    next_path = request.full_path if request.query_string else request.path
+    return redirect(url_for("auth.login", next=next_path))
+
+
 def register_security(app) -> None:
     """Install the hooks and the template helpers."""
     app.before_request(load_current_user)
     app.before_request(enforce_csrf)
+    app.before_request(require_auth_by_default)
+
+    @app.after_request
+    def prevent_protected_page_caching(response):
+        """Prevent browser Back button from showing cached protected pages after logout."""
+        if request.endpoint != "static" and response.mimetype in ("text/html", "application/json"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        return response
 
     @app.context_processor
     def inject_auth():
