@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.semanticscholar.org/graph/v1"
 DEFAULT_RATE_WITHOUT_KEY = 1.0
-DEFAULT_RATE_WITH_KEY = 5.0
+DEFAULT_RATE_WITH_KEY = 1.0
 
 STANDARD_FIELDS = (
     "paperId,externalIds,title,venue,year,authors,publicationTypes,"
@@ -110,7 +110,8 @@ class SemanticScholarClient:
         raw_store: Callable[[str, str, Any], Any] | None = None,
         session=None,
     ):
-        self._api_key = api_key or os.environ.get("S2_API_KEY") or os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
+        raw_key = api_key or os.environ.get("S2_API_KEY") or os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
+        self._api_key = raw_key.strip() if isinstance(raw_key, str) and raw_key.strip() else None
         self._raw_store = raw_store
 
         rate = DEFAULT_RATE_WITH_KEY if self._api_key else DEFAULT_RATE_WITHOUT_KEY

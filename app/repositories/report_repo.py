@@ -194,7 +194,7 @@ def retraction_notices_for_papers(conn, paper_ids: list[int]) -> dict[int, list[
 
 
 def venue_listings_for_papers(conn, paper_ids: list[int]) -> dict[int, list[dict]]:
-    """External list membership per paper, for the venue verdict."""
+    """External list membership per paper, for the venue verdict & Journal Indexing view."""
     if not paper_ids:
         return {}
 
@@ -202,7 +202,11 @@ def venue_listings_for_papers(conn, paper_ids: list[int]) -> dict[int, list[dict
     with conn.cursor() as cur:
         cur.execute(
             f"""
-            SELECT p.paper_id, vl.list_name, vl.status, vl.checked_date
+            SELECT p.paper_id, vl.list_name, vl.status, vl.checked_date,
+                   vl.source_url, vl.source_name, vl.source_pub_date,
+                   vl.ingested_at, vl.verified_at,
+                   vl.coverage_start_date, vl.coverage_end_date,
+                   vl.coverage_raw, vl.ugc_sr_no, vl.journal_url
               FROM paper p
               JOIN venue_listing vl ON vl.venue_id = p.venue_id
              WHERE p.paper_id IN ({placeholders})
@@ -213,6 +217,28 @@ def venue_listings_for_papers(conn, paper_ids: list[int]) -> dict[int, list[dict
         for row in _rows(cur):
             grouped.setdefault(row["paper_id"], []).append(row)
     return grouped
+
+
+def venue_metadata_for_papers(conn, paper_ids: list[int]) -> dict[int, dict]:
+    """Return journal name and ISSNs per paper_id."""
+    if not paper_ids:
+        return {}
+
+    placeholders = ", ".join(["%s"] * len(paper_ids))
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT p.paper_id, v.venue_id, v.name AS venue_name,
+                   v.issn_l, v.venue_kind, v.publisher,
+                   j.print_issn, j.electronic_issn
+              FROM paper p
+              JOIN venue v ON v.venue_id = p.venue_id
+              LEFT JOIN journal j ON j.venue_id = v.venue_id
+             WHERE p.paper_id IN ({placeholders})
+            """,
+            paper_ids,
+        )
+        return {row["paper_id"]: row for row in _rows(cur)}
 
 
 def record_access(conn, report_id: int, user_id: int | None,

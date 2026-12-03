@@ -202,3 +202,89 @@ def first_doi(text: str | None) -> str | None:
     """
     found = extract_dois(text)
     return found[0] if found else None
+
+
+# ---------------------------------------------------------------------------
+# Non-DOI scholarly identifiers (arXiv, PMID, PMCID)
+# ---------------------------------------------------------------------------
+
+# Matches:
+# - `arXiv:2407.13278`, `arXiv: 2407.13278v2`, `arXiv:hep-th/9901001`
+# - `https://arxiv.org/abs/2407.13278`, `https://arxiv.org/pdf/2407.13278.pdf`
+_ARXIV_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?:arxiv\s*:\s*|arxiv\.org/(?:abs|pdf)/)"
+        r"((?:\d{4}\.\d{4,5}|[a-z\-]+(?:\.[a-z\-]+)?/\d{7})(?:v\d+)?)"
+        r"(?:\.pdf)?",
+        re.IGNORECASE,
+    ),
+)
+
+_PMID_RE = re.compile(
+    r"(?:\bPMID\s*:?\s*|pubmed\.ncbi\.nlm\.nih\.gov/)(\d{5,9})\b",
+    re.IGNORECASE,
+)
+
+_PMCID_RE = re.compile(
+    r"(?:\bPMCID\s*:?\s*|\b)(PMC\d{5,9})\b",
+    re.IGNORECASE,
+)
+
+
+def extract_arxiv_ids(text: str | None) -> list[str]:
+    """Return normalised arXiv identifiers (lowercase, without .pdf) in text order."""
+    if not text:
+        return []
+    found: list[str] = []
+    for pat in _ARXIV_PATTERNS:
+        for match in pat.findall(text):
+            norm = match.strip().lower()
+            if norm and norm not in found:
+                found.append(norm)
+    return found
+
+
+def first_arxiv(text: str | None) -> str | None:
+    """Return the first arXiv identifier in text, or None."""
+    found = extract_arxiv_ids(text)
+    return found[0] if found else None
+
+
+def arxiv_to_doi(arxiv_id: str | None) -> str | None:
+    """Convert an arXiv ID (e.g. '2407.13278v2') to its canonical DataCite DOI.
+
+    arXiv registers DOIs under prefix 10.48550/arXiv.<base_id> (without the
+    version suffix).
+    """
+    if not arxiv_id:
+        return None
+    base = re.sub(r"v\d+$", "", arxiv_id.strip().lower())
+    if not base:
+        return None
+    return normalise_doi(f"10.48550/arxiv.{base}")
+
+
+def first_pmid(text: str | None) -> str | None:
+    """Return the first PubMed ID (digits only) in text, or None."""
+    if not text:
+        return None
+    m = _PMID_RE.search(text)
+    return m.group(1) if m else None
+
+
+def first_pmcid(text: str | None) -> str | None:
+    """Return the first PubMed Central ID (e.g. 'PMC1234567') in text, or None."""
+    if not text:
+        return None
+    m = _PMCID_RE.search(text)
+    return m.group(1).upper() if m else None
+
+
+def extract_identifiers(text: str | None) -> dict[str, str | None]:
+    """Extract all supported academic identifiers from a reference string."""
+    return {
+        "doi": first_doi(text),
+        "arxiv": first_arxiv(text),
+        "pmid": first_pmid(text),
+        "pmcid": first_pmcid(text),
+    }

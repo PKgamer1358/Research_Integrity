@@ -283,3 +283,31 @@ def test_all_surface_forms_of_one_doi_collapse_to_one_value():
     assert normalised == {"10.1016/j.micpro.2020.103534"}, (
         f"expected one canonical value, got {normalised}"
     )
+
+
+class TestNonDoiIdentifiers:
+    def test_extracts_arxiv_variants_and_converts_to_doi(self):
+        from app.matching.doi import arxiv_to_doi, extract_arxiv_ids, first_arxiv
+
+        assert first_arxiv("Wang et al., 2024, arXiv:2407.13278") == "2407.13278"
+        assert first_arxiv("https://arxiv.org/abs/2407.13278v2") == "2407.13278v2"
+        assert first_arxiv("https://arxiv.org/pdf/2407.13278.pdf") == "2407.13278"
+        assert first_arxiv("arXiv:hep-th/9901001") == "hep-th/9901001"
+        assert arxiv_to_doi("2407.13278v2") == "10.48550/arxiv.2407.13278"
+        assert extract_arxiv_ids("See arXiv:2407.13278 and https://arxiv.org/abs/2407.13278") == [
+            "2407.13278"
+        ]
+
+    def test_extracts_pmid_pmcid_and_combined_identifiers(self):
+        from app.matching.doi import extract_identifiers, first_pmcid, first_pmid
+
+        text = "Smith J. Sample study. 2021. PMID: 34567890; PMCID: PMC8456789."
+        assert first_pmid(text) == "34567890"
+        assert first_pmcid(text) == "PMC8456789"
+        ids = extract_identifiers(text)
+        assert ids == {
+            "doi": None,
+            "arxiv": None,
+            "pmid": "34567890",
+            "pmcid": "PMC8456789",
+        }

@@ -693,3 +693,246 @@ class TestUpstreamResolutionRegression:
         assert result.is_confident is False
         assert result.method == m.MatchMethod.NONE
 
+    def test_short_non_citation_label_without_doi_stays_unmatched(self, fake_repo):
+        fake_repo(by_doi={}, by_title=[{
+            "paper_id": 93876,
+            "title": "The Reference Question–Where Has Reference Been? Where Is Reference Going?",
+            "doi": "10.1300/j120v48n02_04",
+            "pub_year": 2007,
+        }])
+        result = m.ReferenceMatcher(conn=None).match("**Reference 4**")
+        assert result.paper_id is None
+        assert result.method == m.MatchMethod.NONE
+
+    def test_publisher_download_boilerplate_does_not_corrupt_year_or_score(self):
+        dirty = (
+            'J. A. Fredricks, P. C. Blumenfeld, and A. H. Paris, '
+            '"School engagement: Potential of the concept, state of the evidence," '
+            'Rev. Educ. Res., vol. 74, no. 1, pp. 59–109, 2004. '
+            'Authorized licensed use limited to: R V College of Engineering. '
+            'Downloaded on October 13,2026 at 05:47:54 UTC from IEEE Xplore. '
+            'Restrictions apply. XIE et al.: MULTIMODAL LATENT TEMPORAL MODELING 33'
+        )
+        assert m.extract_year(dirty) == 2004
+        conf, parts = m.score_candidate(
+            dirty,
+            {"title": "School Engagement: Potential of the Concept, State of the Evidence", "pub_year": 2004},
+            candidate_authors=["J. A. Fredricks", "P. C. Blumenfeld", "A. H. Paris"],
+        )
+        assert parts["year_proximity"] == 1.0
+        assert parts["title_similarity"] == 1.0
+        assert conf >= 0.820
+
+    def test_two_stage_multi_field_confirms_without_year_and_keeps_stage2_independent(self):
+        from app.integrity.scoring import RETRACTED, UNVERIFIABLE, gate_verdict_on_match
+        from app.integrity.waterfall import RetractionWaterfall
+
+        # Stage 1: Title + all 3 authors + abbreviated journal "Rev. Educ. Res." confirm identity even if year is missing
+        ref_no_year = (
+            'J. A. Fredricks, P. C. Blumenfeld, and A. H. Paris, '
+            '"School engagement: Potential of the concept, state of the evidence," '
+            'Rev. Educ. Res., vol. 74, no. 1, pp. 59-109.'
+        )
+        cand = {
+            "title": "School Engagement: Potential of the Concept, State of the Evidence",
+            "pub_year": 2004,
+            "doi": "10.3102/00346543074001059",
+            "venue_name": "Review of Educational Research",
+        }
+        confirmed, conf, parts = m.confirm_identity_multi_field(
+            ref_no_year, cand, candidate_authors=["J. A. Fredricks", "P. C. Blumenfeld", "A. H. Paris"],
+        )
+        assert confirmed is True
+        assert conf >= 0.820
+        assert parts.get("multi_field_confirmed") == 1.0
+
+        # Stage 2: Identity confirmation NEVER auto-produces CLEAN when sources have no record
+        wf_empty = RetractionWaterfall()
+        res_empty = wf_empty.check("10.3102/00346543074001059", skip_upstreams=True)
+        assert gate_verdict_on_match(res_empty.verdict, conf) == UNVERIFIABLE
+
+        # Stage 2: Known retracted paper confirmed at Stage 1 becomes RETRACTED
+        res_ret = wf_empty.check(
+            "10.3102/00346543074001059",
+            mirror_notices=[{"nature": "Retraction", "notice_doi": "10.1/ret", "reasons": "Data error"}],
+            skip_upstreams=True,
+        )
+        assert gate_verdict_on_match(res_ret.verdict, conf) == RETRACTED
+
+    def test_ambiguous_or_wrong_author_paper_is_not_confirmed_by_multi_field(self):
+        confirmed, conf, _ = m.confirm_identity_multi_field(
+            'X. WrongAuthor, "School engagement: Potential of the concept, state of the evidence," 2004.',
+            {"title": "School Engagement: Potential of the Concept, State of the Evidence", "pub_year": 2004},
+            candidate_authors=["J. A. Fredricks", "P. C. Blumenfeld", "A. H. Paris"],
+        )
+        assert confirmed is False
+        assert conf < 0.820
+
+    def test_preprint_to_journal_year_gap_confirms_identity_without_lowering_threshold(self):
+        ref = (
+            "Yuxuan Wang, Haixu Wu, Jiaxiang Dong, Yong Liu, Mingsheng Long, Jianmin Wang. "
+            "Deep Time Series Models: A Comprehensive Survey and Benchmark. 2024. arXiv:2407.13278."
+        )
+        cand = {
+            "title": "Deep Time Series Models: A Comprehensive Survey and Benchmark",
+            "pub_year": 2026,
+            "doi": "10.1109/tpami.2026.3690845",
+            "venue_name": "IEEE Transactions on Pattern Analysis and Machine Intelligence",
+        }
+        authors = [
+            "Yuxuan Wang",
+            "Haixu Wu",
+            "Jiaxiang Dong",
+            "Yong Liu",
+            "Mingsheng Long",
+            "Jianmin Wang",
+        ]
+        confirmed, conf, parts = m.confirm_identity_multi_field(
+            ref, cand, candidate_authors=authors,
+        )
+        assert confirmed is True
+        assert conf >= 0.900
+        assert parts.get("preprint_to_journal") == 1.0
+
+    def test_non_preprint_large_year_mismatch_is_not_promoted(self):
+        ref = 'J. A. Fredricks, P. C. Blumenfeld, and A. H. Paris, "School engagement: Potential of the concept, state of the evidence," 2018.'
+        cand = {
+            "title": "School Engagement: Potential of the Concept, State of the Evidence",
+            "pub_year": 2004,
+            "doi": "10.3102/00346543074001059",
+            "venue_name": "Review of Educational Research",
+        }
+        confirmed, conf, parts = m.confirm_identity_multi_field(
+            ref, cand, candidate_authors=["J. A. Fredricks", "P. C. Blumenfeld", "A. H. Paris"],
+        )
+        assert confirmed is False
+        assert conf < 0.820
+        assert "preprint_to_journal" not in parts
+
+    def test_matcher_resolves_arxiv_identifier_to_published_journal_doi(self):
+        from unittest.mock import MagicMock, patch
+
+        ref = (
+            "Yuxuan Wang, Haixu Wu, Jiaxiang Dong, Yong Liu, Mingsheng Long, Jianmin Wang. "
+            "Deep Time Series Models: A Comprehensive Survey and Benchmark. 2024. arXiv:2407.13278."
+        )
+        published_paper = {
+            "paper_id": 901,
+            "doi": "10.1109/tpami.2026.3690845",
+            "title": "Deep Time Series Models: A Comprehensive Survey and Benchmark",
+            "pub_year": 2026,
+            "venue_name": "IEEE Transactions on Pattern Analysis and Machine Intelligence",
+        }
+
+        oa_work = MagicMock()
+        oa_work.doi = "10.1109/tpami.2026.3690845"
+        oa_work.openalex_id = "https://openalex.org/W123456"
+        oa_work.title = published_paper["title"]
+        oa_work.publication_year = 2026
+        oa_work.venue_name = published_paper["venue_name"]
+        oa_work.venue_issn_l = "0162-8828"
+        oa_work.work_type = "article"
+
+        oa_client = MagicMock()
+        oa_client.get_work_by_doi.return_value = oa_work
+
+        matcher = m.ReferenceMatcher(conn=MagicMock(), openalex_client=oa_client)
+        with patch("app.repositories.paper_repo.find_by_doi", side_effect=[None, published_paper]), \
+             patch("app.repositories.paper_repo.ingest_paper", return_value=901):
+            result = matcher.match(ref)
+
+        oa_client.get_work_by_doi.assert_called_once_with("10.48550/arxiv.2407.13278")
+        assert result.paper_id == 901
+        assert result.candidate_doi == "10.1109/tpami.2026.3690845"
+        assert result.confidence == m.DOI_EXACT_CONFIDENCE
+        assert result.method == m.MatchMethod.DOI_EXACT
+
+    def test_short_generic_phrase_cannot_match_long_quoted_title(self):
+        ref = (
+            'G. Zhao et al., "A Diffusion-Based Cognitive Diagnosis Framework for '
+            'Robust Learner Assessment," IEEE Transactions on Learning Technologies, 2024.'
+        )
+        bad_cand = {
+            "title": "Learner Assessment",
+            "pub_year": 2024,
+            "doi": "10.1007/978-3-031-81265-1_10",
+            "article_type": "book-chapter",
+        }
+        confirmed, conf, parts = m.confirm_identity_multi_field(
+            ref, bad_cand, candidate_authors=["Other Author"],
+        )
+        assert confirmed is False
+        assert parts["title_similarity"] < 0.25
+        assert parts.get("author_conflict") == 1.0
+        assert parts.get("venue_conflict") == 1.0
+        assert conf < 0.20
+
+    def test_same_authors_different_title_is_rejected(self):
+        ref = (
+            'G. Zhao et al., "A Diffusion-Based Cognitive Diagnosis Framework for '
+            'Robust Learner Assessment," IEEE Transactions on Learning Technologies, 2024.'
+        )
+        other_paper = {
+            "title": "Unrelated Graph Neural Network for Molecular Property Prediction",
+            "pub_year": 2024,
+            "doi": "10.1109/tlt.2024.0000001",
+            "venue_name": "IEEE Transactions on Learning Technologies",
+        }
+        confirmed, conf, parts = m.confirm_identity_multi_field(
+            ref, other_paper, candidate_authors=["Zhao", "Huang", "Zhuang"],
+        )
+        assert confirmed is False
+        assert parts["title_similarity"] < 0.45
+        assert conf < 0.820
+
+    def test_crossref_ranks_candidates_and_rejects_unrelated_book_chapter(self):
+        from unittest.mock import MagicMock, patch
+
+        ref = (
+            'G. Zhao et al., "A Diffusion-Based Cognitive Diagnosis Framework for '
+            'Robust Learner Assessment," IEEE Transactions on Learning Technologies, 2024.'
+        )
+        bad_work = MagicMock(
+            doi="10.1007/978-3-031-81265-1_10",
+            title="Learner Assessment",
+            publication_year=2024,
+            venue_name="Lecture Notes in Computer Science",
+            venue_issn=None,
+            work_type="book-chapter",
+            author_surnames=["Other"],
+        )
+        good_work = MagicMock(
+            doi="10.1109/tlt.2024.3492214",
+            title="A Diffusion-Based Cognitive Diagnosis Framework for Robust Learner Assessment",
+            publication_year=2024,
+            venue_name="IEEE Transactions on Learning Technologies",
+            venue_issn="1939-1382",
+            work_type="journal-article",
+            author_surnames=["Zhao", "Huang", "Zhuang", "Bi", "Wang", "Wang", "Ma", "Zhao"],
+        )
+        cr_client = MagicMock()
+        cr_client.query_title.return_value = [bad_work, good_work]
+
+        good_row = {
+            "paper_id": 902,
+            "doi": "10.1109/tlt.2024.3492214",
+            "title": good_work.title,
+            "pub_year": 2024,
+            "venue_name": good_work.venue_name,
+        }
+        ingested_dois = []
+
+        def fake_ingest(conn, **kwargs):
+            ingested_dois.append(kwargs.get("doi"))
+            return 902
+
+        matcher = m.ReferenceMatcher(conn=MagicMock(), crossref_client=cr_client)
+        with patch("app.repositories.paper_repo.find_by_doi", side_effect=[None, good_row]), \
+             patch("app.repositories.paper_repo.ingest_paper", side_effect=fake_ingest):
+            result = matcher.match(ref)
+
+        assert result.paper_id == 902
+        assert result.candidate_doi == "10.1109/tlt.2024.3492214"
+        assert result.confidence >= 0.820
+        assert ingested_dois == ["10.1109/tlt.2024.3492214"]
+

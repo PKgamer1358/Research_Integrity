@@ -81,17 +81,43 @@ python scripts/ingest_retraction_watch.py --dry-run</code></pre>
   </tbody>
 </table>
 
-{#
-  The UGC-CARE upload in docs/07 §6 is deferred: no machine-readable feed, no
-  stable format, scoped out in PLAN.md §3 and recorded in
-  data-inspection.md §11. Consequence worth knowing when reading verdicts:
-  VENUE_FLAG keys on UGC_CARE, so nothing populates it and the verdict is
-  unreachable outside the demo fixture.
-#}
-<h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">UGC-CARE</h2>
-<p class="subtle" style="max-width: 46rem">
-  Not available — the list has no machine-readable feed. Venue checks run
-  against DOAJ only.
+<h2 style="font-size: var(--text-lg); margin-top: var(--space-8)">UGC-CARE &amp; Journal Indexing Snapshots</h2>
+<p class="subtle" style="max-width: 48rem; margin-bottom: var(--space-4)">
+  <strong>Authoritative status:</strong> The UGC formally discontinued the UGC-CARE list
+  via Public Notice dated 11 Feb 2025; no active machine-readable feed or API exists.
+  Live verification uses <strong>DOAJ</strong> (ISSN-first). Administrators may import
+  an official archived UGC-CARE snapshot or institutional journal list (CSV/JSON) below.
 </p>
+
+<form method="post" action="{{ url_for('admin.ingest_venue_list') }}" enctype="multipart/form-data"
+      style="max-width: 44rem; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-raised); display: grid; gap: var(--space-3);">
+  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3);">
+    <label style="display: grid; gap: 4px; font-size: var(--text-xs);">
+      <span>List</span>
+      <select name="list_name">
+        <option value="UGC_CARE">UGC_CARE (Archived Snapshot)</option>
+        <option value="DOAJ">DOAJ</option>
+        <option value="SCOPUS">SCOPUS</option>
+        <option value="WOS">WOS</option>
+        <option value="PUBMED">PUBMED</option>
+      </select>
+    </label>
+    <label style="display: grid; gap: 4px; font-size: var(--text-xs);">
+      <span>Source Publication Date (YYYY-MM-DD)</span>
+      <input type="date" name="source_pub_date" required>
+    </label>
+  </div>
+  <label style="display: grid; gap: 4px; font-size: var(--text-xs);">
+    <span>Source Name</span>
+    <input type="text" name="source_name" value="UGC-CARE Official Archive (Feb 2025)" required>
+  </label>
+  <label style="display: grid; gap: 4px; font-size: var(--text-xs);">
+    <span>CSV or JSON File (columns/keys: title, print_issn, electronic_issn, publisher, status, source_url)</span>
+    <input type="file" name="venue_file" accept=".csv,.json" required>
+  </label>
+  <div>
+    <button type="submit" class="btn btn--primary">Import Journal Snapshot</button>
+  </div>
+</form>
 
 {% endblock %}

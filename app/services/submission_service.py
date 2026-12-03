@@ -107,6 +107,7 @@ class UpstreamClients:
     pubmed: Any = None
     semantic_scholar: Any = None
     openaire: Any = None
+    doaj: Any = None
     redis: Any = None
 
     def __iter__(self):
@@ -128,6 +129,7 @@ def _build_clients(demo_mode: bool) -> UpstreamClients:
     clients = UpstreamClients()
     try:
         from app.clients.crossref import CrossrefClient
+        from app.clients.doaj import DoajClient
         from app.clients.europe_pmc import EuropePmcClient
         from app.clients.openaire import OpenAireClient
         from app.clients.openalex import OpenAlexClient
@@ -159,6 +161,7 @@ def _build_clients(demo_mode: bool) -> UpstreamClients:
         clients.pubmed = PubMedClient(api_key=ncbi_key, email=mailto, redis_client=shared, raw_store=raw_store)
         clients.semantic_scholar = SemanticScholarClient(api_key=s2_key, redis_client=shared, raw_store=raw_store)
         clients.openaire = OpenAireClient(redis_client=shared, raw_store=raw_store)
+        clients.doaj = DoajClient(redis_client=shared)
     except Exception as exc:
         logger.warning("upstream clients setup issue (%s); continuing with available clients",
                        type(exc).__name__)
@@ -262,6 +265,81 @@ def _set_stage(conn, submission_id: int, status: str, pct: int,
             "status_detail = %s WHERE submission_id = %s",
             (status, status, pct, detail[:512], submission_id),
         )
+
+
+def deduplicate_references(
+    references: list[ExtractedReference],
+) -> tuple[list[ExtractedReference], list[dict[str, Any]]]:
+    """Deduplicate extracted references by normalized DOI, text, or bibliographic identity."""
+    from app.extraction.references import ExtractedReference
+    from app.matching.doi import first_doi
+    from app.matching.matcher import (
+        _compare_full_titles,
+        extract_surnames,
+        extract_title_from_quotes,
+        extract_year,
+        normalise_for_compare,
+    )
+
+    seen_doi: dict[str, int] = {}
+    seen_text: dict[str, int] = {}
+    seen_biblio: list[tuple[int, str | None, str, set[str], int | None]] = []
+    unique_refs: list[ExtractedReference] = []
+    duplicate_entries: list[dict[str, Any]] = []
+
+    for ref in references:
+        ref_doi = first_doi(ref.text)
+        norm_text = normalise_for_compare(ref.text)
+        quoted_title = extract_title_from_quotes(ref.text)
+        title_norm = normalise_for_compare(quoted_title) if quoted_title else ""
+        surnames = extract_surnames(ref.text)
+        year = extract_year(ref.text)
+
+        dup_of: int | None = None
+        dup_reason: str | None = None
+
+        if ref_doi and ref_doi in seen_doi:
+            dup_of = seen_doi[ref_doi]
+            dup_reason = f"duplicate_doi ({ref_doi})"
+        elif norm_text and norm_text in seen_text:
+            dup_of = seen_text[norm_text]
+            dup_reason = "duplicate_text"
+        elif len(title_norm) >= 25 and surnames:
+            for prev_seq, prev_doi, prev_title, prev_surnames, prev_year in seen_biblio:
+                if ref_doi and prev_doi and ref_doi != prev_doi:
+                    continue
+                if year and prev_year and year != prev_year:
+                    continue
+                if not prev_title or not prev_surnames:
+                    continue
+                if not (surnames & prev_surnames):
+                    continue
+                if _compare_full_titles(title_norm, prev_title) >= 0.96:
+                    dup_of = prev_seq
+                    dup_reason = "duplicate_bibliographic_identity"
+                    break
+
+        if dup_of is not None:
+            duplicate_entries.append({
+                "seq": ref.seq,
+                "duplicate_of_seq": dup_of,
+                "reason": dup_reason,
+                "text": ref.text[:160],
+            })
+            continue
+
+        new_seq = len(unique_refs) + 1
+        if ref_doi:
+            seen_doi[ref_doi] = new_seq
+        if norm_text:
+            seen_text[norm_text] = new_seq
+        if len(title_norm) >= 25 and surnames:
+            seen_biblio.append((new_seq, ref_doi, title_norm, surnames, year))
+        unique_refs.append(
+            ExtractedReference(new_seq, ref.text, ref.ref_type, classification=ref.classification)
+        )
+
+    return unique_refs, duplicate_entries
 
 
 def run_pipeline(conn, raw_text: str, *, depth: int = 2,
@@ -544,17 +622,60 @@ def run_pipeline(conn, raw_text: str, *, depth: int = 2,
                     except Exception:
                         pass
 
+    unique_refs, duplicate_entries = deduplicate_references(extraction.references)
+
+    reconciliation_summary = {
+        "total_detected": extraction.total_detected or extraction.count,
+        "successfully_parsed": extraction.count,
+        "rejected_count": len(extraction.rejected_entries),
+        "rejected_entries": extraction.rejected_entries[:50],
+        "duplicates_removed": len(duplicate_entries),
+        "duplicate_entries": duplicate_entries[:50],
+        "persisted_unique": len(unique_refs),
+        "submitted_for_verification": len(unique_refs),
+        "merged_doi_lines": extraction.merged_doi_lines,
+        "split_strategy": extraction.split_strategy,
+    }
+
     rows = []
     processed_count = 0
     verified_count = 0
-    total_refs = extraction.count
+    total_refs = len(unique_refs)
+    non_article_refs = [ref for ref in unique_refs if not ref.is_retractable]
+    non_article_evidence: dict[int, dict] = {}
+    classification_meta: dict[int, dict] = {}
 
-    for ref in extraction.references:
+    for ref in unique_refs:
+        if ref.classification is not None:
+            classification_meta[ref.seq] = {
+                "reference_category": ref.classification.category.value,
+                "classification_confidence": ref.classification.confidence,
+                "classification_signals": ref.classification.signals,
+            }
+
+    if non_article_refs:
+        from app.extraction.classifier import classify_reference
+        from app.services.non_article_verifier import verify_non_article_reference
+
+        def _verify_one(r):
+            cls_res = r.classification or classify_reference(r.text)
+            return r.seq, verify_non_article_reference(r.text, cls_res, allow_network=not demo_mode)
+
+        if len(non_article_refs) <= 1 or demo_mode:
+            for r in non_article_refs:
+                seq_i, ev = _verify_one(r)
+                non_article_evidence[seq_i] = ev
+        else:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(non_article_refs), 6)) as pool:
+                for seq_i, ev in pool.map(_verify_one, non_article_refs):
+                    non_article_evidence[seq_i] = ev
+
+    for ref in unique_refs:
         processed_count += 1
         # A non-retractable reference type is known from the text alone, so
         # there is nothing to gain from matching it and a real chance of a
         # spurious title hit against an unrelated article.
-        if ref.ref_type in NON_RETRACTABLE:
+        if not ref.is_retractable or ref.ref_type in NON_RETRACTABLE:
             rows.append((submission_id, ref.seq, ref.text, str(ref.ref_type),
                          None, None, "none"))
         else:
@@ -622,6 +743,19 @@ def run_pipeline(conn, raw_text: str, *, depth: int = 2,
 
     # ---------------- Stages 3-5: CHECKING / TRAVERSING / SCORING ----------
     t_score_start = time.perf_counter()
+    if matched_paper_ids and not demo_mode:
+        try:
+            from app.services.venue_service import verify_venues_for_papers
+
+            verify_venues_for_papers(
+                conn,
+                matched_paper_ids,
+                doaj_client=clients.doaj,
+                redis_client=clients.redis,
+            )
+        except Exception as exc:
+            logger.warning("Live venue indexing check failed (%s); continuing report", exc)
+
     _set_stage(conn, submission_id, "SCORING", 70, "Generating report and analyzing citation networks")
     update_submission_progress(
         submission_id, sub_pub_id,
@@ -664,6 +798,40 @@ def run_pipeline(conn, raw_text: str, *, depth: int = 2,
         conn, report_id,
         clients=clients, demo_mode=demo_mode,
     )
+    if non_article_evidence or classification_meta or reconciliation_summary:
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT item_seq, details_json FROM report_item WHERE report_id = %s",
+                    (report_id,),
+                )
+                updates = []
+                for item_seq, raw_det in cur.fetchall():
+                    det: dict = {}
+                    if raw_det:
+                        try:
+                            det = json.loads(raw_det) if isinstance(raw_det, (str, bytes)) else dict(raw_det)
+                        except Exception:
+                            det = {}
+                    changed = False
+                    if item_seq in classification_meta:
+                        det.update(classification_meta[item_seq])
+                        changed = True
+                    if item_seq in non_article_evidence:
+                        det["non_article_verification"] = non_article_evidence[item_seq]
+                        changed = True
+                    if item_seq == 1:
+                        det["_reconciliation"] = reconciliation_summary
+                        changed = True
+                    if changed:
+                        updates.append((json.dumps(det, default=str), report_id, item_seq))
+                if updates:
+                    cur.executemany(
+                        "UPDATE report_item SET details_json = %s WHERE report_id = %s AND item_seq = %s",
+                        updates,
+                    )
+        except Exception as exc:
+            logger.warning("Failed to attach classification/non-article evidence: %s", exc)
     if matched_paper_ids:
         try:
             paper_repo.mark_retraction_checked(conn, matched_paper_ids)

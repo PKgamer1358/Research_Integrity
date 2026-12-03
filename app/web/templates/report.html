@@ -40,6 +40,92 @@
   result worth being able to look at, and the diagram is also where the
   "we hold no citation data" case gets explained properly.
 #}
+{% macro journal_indexing(item) %}
+  {% if item.journal_indexing %}
+    {% set ji = item.journal_indexing %}
+    <div style="margin-top: var(--space-3); padding: var(--space-3); background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--text-xs);">
+      <strong style="display: block; margin-bottom: var(--space-2); color: var(--text-primary);">
+        UGC-CARE Historical Verification &amp; Journal Indexing (separate from paper retraction status)
+      </strong>
+      <div style="display: grid; gap: 4px; color: var(--text-secondary);">
+        <div>
+          <strong>Journal:</strong> {{ ji.journal_name or '—' }}
+          {% if ji.print_issn %} &middot; <strong>Print ISSN:</strong> <span class="mono">{{ ji.print_issn }}</span>{% endif %}
+          {% if ji.electronic_issn %} &middot; <strong>E-ISSN:</strong> <span class="mono">{{ ji.electronic_issn }}</span>{% endif %}
+          {% if not ji.print_issn and not ji.electronic_issn and ji.issn %} &middot; <strong>ISSN:</strong> <span class="mono">{{ ji.issn }}</span>{% endif %}
+          {% if ji.journal_url %} &middot; <a href="{{ ji.journal_url }}" target="_blank" rel="noopener nofollow" style="text-decoration: underline dotted;">Journal URL &#8599;</a>{% endif %}
+        </div>
+        <div>
+          <strong>Historical UGC-CARE Status:</strong> <span class="mono">{{ ji.ugc_care_status }}</span>
+          {% if ji.ugc_care_coverage_period %} &middot; <strong>Coverage:</strong> {{ ji.ugc_care_coverage_period }}{% endif %}
+          {% if ji.ugc_care_verified_at %} &middot; <span class="subtle">Last verified:</span> {{ ji.ugc_care_verified_at }}{% endif %}
+        </div>
+        {% if ji.ugc_care_pub_comparison %}
+          <div><strong>Publication Date Check:</strong> {{ ji.ugc_care_pub_comparison }}</div>
+        {% endif %}
+        {% if ji.ugc_care_source_doc %}
+          <div>
+            <strong>Source Document:</strong>
+            <a href="{{ ji.ugc_care_source_doc }}" target="_blank" rel="noopener nofollow" style="text-decoration: underline dotted;">
+              {{ ji.ugc_care_source_name or 'Final_list_of_UGC-CARE_journals.pdf' }} &#8599;
+            </a>
+            {% if ji.ugc_care_source_date %} (Published {{ ji.ugc_care_source_date }}){% endif %}
+          </div>
+        {% endif %}
+        {% if ji.ugc_care_note %}
+          <div class="subtle">{{ ji.ugc_care_note }}</div>
+        {% endif %}
+        <div style="margin-top: 2px; padding-top: 4px; border-top: 1px dashed var(--border);">
+          <strong>Current DOAJ Status:</strong>
+          {% if ji.doaj_source_url %}
+            <a href="{{ ji.doaj_source_url }}" target="_blank" rel="noopener nofollow" style="text-decoration: underline dotted;">
+              {{ ji.doaj_status }} &#8599;
+            </a>
+          {% else %}
+            {{ ji.doaj_status }}
+          {% endif %}
+          {% if ji.doaj_source_name %} &middot; <span class="subtle">Source:</span> {{ ji.doaj_source_name }}{% endif %}
+          {% if ji.doaj_verified_at %} &middot; <span class="subtle">Last verified:</span> {{ ji.doaj_verified_at }}{% endif %}
+        </div>
+        {% if ji.suggestive_parameters %}
+          <details style="margin-top: 4px;">
+            <summary style="cursor: pointer; color: var(--text-primary); font-weight: 500;">
+              UGC Suggestive Parameters Assessment (16 July 2025 Notice — non-certifying)
+            </summary>
+            <div style="margin-top: 6px; overflow-x: auto;">
+              <table style="width: 100%; border-collapse: collapse; font-size: 11px;">
+                <thead>
+                  <tr style="text-align: left; border-bottom: 1px solid var(--border);">
+                    <th style="padding: 4px;">Parameter</th>
+                    <th style="padding: 4px;">Status</th>
+                    <th style="padding: 4px;">Evidence Found</th>
+                    <th style="padding: 4px;">Source</th>
+                    <th style="padding: 4px;">Missing Information</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for p in ji.suggestive_parameters %}
+                    <tr style="border-bottom: 1px solid var(--border);">
+                      <td style="padding: 4px;">{{ p.parameter }}</td>
+                      <td style="padding: 4px;" class="mono">{{ p.status }}</td>
+                      <td style="padding: 4px;">{{ p.evidence }}</td>
+                      <td style="padding: 4px;">{{ p.source }}</td>
+                      <td style="padding: 4px;" class="subtle">{{ p.missing or '—' }}</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        {% endif %}
+        <div class="subtle" style="margin-top: 2px;">
+          Absence from a historical or current index is a listing fact, not a judgement of journal quality.
+        </div>
+      </div>
+    </div>
+  {% endif %}
+{% endmacro %}
+
 {% macro chain_link(report, item) %}
   {% if item.paper_id %}
     <div style="margin-top: var(--space-3)">
@@ -77,6 +163,8 @@
     {% if item.sources_consulted_count %}
       <p class="field__hint" style="margin-top: var(--space-2); font-size: var(--text-xs); opacity: 0.85">
         Consulted {{ item.sources_consulted_count }} source{{ '' if item.sources_consulted_count == 1 else 's' }}
+        {%- if item.successful_sources %} &middot; Succeeded: {{ item.successful_sources|join(', ') }}{% endif %}
+        {%- if item.failed_sources %} &middot; Unavailable: {{ item.failed_sources|join(', ') }}{% endif %}
         {%- if item.checked_at %} &middot; Verified {{ item.checked_at[:19]|replace('T', ' ') }} UTC{% endif %}
       </p>
     {% endif %}
@@ -211,23 +299,89 @@
       </div>
 
       {# ================= Distinct Verification & Citation Scope Counters ================= #}
-      <div class="citation-audit-grid" style="margin-top: var(--space-5); display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); padding: var(--space-4); background: var(--surface-sunken); border-radius: var(--radius-md); border: 1px solid var(--border)">
-        <div>
+      <div class="citation-audit-grid" style="margin-top: var(--space-5); display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: var(--space-3); padding: var(--space-4); background: var(--surface-sunken); border-radius: var(--radius-md); border: 1px solid var(--border)">
+        <div title="Total submitted references evaluated by the direct retraction pipeline.">
           <span style="display: block; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); font-weight: 600">Direct Retraction Check</span>
           <strong style="font-size: var(--text-lg); color: var(--text-primary)">{{ report.references_checked_count }} of {{ report.reference_count }}</strong>
-          <span style="display: block; font-size: var(--text-xs); color: var(--text-secondary); margin-top: 2px">references checked for retraction</span>
+          <span style="display: block; font-size: var(--text-xs); color: var(--text-secondary); margin-top: 2px">submitted references checked</span>
         </div>
-        <div>
+        <div title="References whose publication identity was confirmed at or above the 82% match threshold.">
+          <span style="display: block; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); font-weight: 600">Identity Confirmed</span>
+          <strong style="font-size: var(--text-lg); color: var(--text-primary)">{{ report.references_identified_count }} of {{ report.reference_count }}</strong>
+          <span style="display: block; font-size: var(--text-xs); color: var(--text-secondary); margin-top: 2px">references reliably identified</span>
+        </div>
+        <div title="Confirmed references where bibliographic citation metadata lookup succeeded (excludes unverified candidates).">
           <span style="display: block; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); font-weight: 600">Citation Metadata</span>
-          <strong style="font-size: var(--text-lg); color: var(--text-primary)">{{ report.references_with_citation_data_count }} of {{ report.reference_count }}</strong>
-          <span style="display: block; font-size: var(--text-xs); color: var(--text-secondary); margin-top: 2px">references with citation metadata</span>
+          <strong style="font-size: var(--text-lg); color: var(--text-primary)">{{ report.references_with_citation_data_count }} of {{ report.references_identified_count }}</strong>
+          <span style="display: block; font-size: var(--text-xs); color: var(--text-secondary); margin-top: 2px">confirmed papers with metadata</span>
         </div>
-        <div>
+        <div title="Confirmed references with at least one retrieved citation relationship edge.">
+          <span style="display: block; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); font-weight: 600">Citation Relationships</span>
+          <strong style="font-size: var(--text-lg); color: var(--text-primary)">{{ report.references_with_confirmed_citations_count }} of {{ report.references_identified_count }}</strong>
+          <span style="display: block; font-size: var(--text-xs); color: var(--text-secondary); margin-top: 2px">confirmed papers with edges</span>
+        </div>
+        <div title="Confirmed references whose multi-level citation-chain traversal completed.">
           <span style="display: block; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-secondary); font-weight: 600">Citation Chains Examined</span>
-          <strong style="font-size: var(--text-lg); color: var(--text-primary)">{{ report.references_chains_examined_count }} of {{ report.reference_count }}</strong>
-          <span style="display: block; font-size: var(--text-xs); color: var(--text-secondary); margin-top: 2px">references whose chains were examined</span>
+          <strong style="font-size: var(--text-lg); color: var(--text-primary)">{{ report.references_chains_examined_count }} of {{ report.references_identified_count }}</strong>
+          <span style="display: block; font-size: var(--text-xs); color: var(--text-secondary); margin-top: 2px">confirmed chains examined</span>
         </div>
       </div>
+      {% if report.unconfirmed_candidate_metadata_count > 0 %}
+        <p class="field__hint" style="margin-top: var(--space-2); font-size: var(--text-xs); color: var(--text-secondary);">
+          Note: {{ report.unconfirmed_candidate_metadata_count }} unverified reference{{ '' if report.unconfirmed_candidate_metadata_count == 1 else 's' }} matched tentative low-confidence candidate{{ '' if report.unconfirmed_candidate_metadata_count == 1 else 's' }} and {{ 'is' if report.unconfirmed_candidate_metadata_count == 1 else 'are' }} excluded from confirmed citation metrics.
+        </p>
+      {% endif %}
+
+      {% if report.reconciliation %}
+        {% set rec = report.reconciliation %}
+        <div style="margin-top: var(--space-4); padding: var(--space-4); background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--radius-md); font-size: var(--text-xs);">
+          <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: var(--space-2);">
+            <strong style="color: var(--text-primary); font-size: var(--text-sm);">
+              Reference-Count Reconciliation
+            </strong>
+            <span class="mono subtle">
+              Strategy: {{ rec.split_strategy }}
+              {% if rec.merged_doi_lines %} &middot; Merged DOI lines: {{ rec.merged_doi_lines }}{% endif %}
+            </span>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: var(--space-2); color: var(--text-secondary);">
+            <div><strong>Detected:</strong> <span class="mono">{{ rec.total_detected }}</span></div>
+            <div><strong>Parsed:</strong> <span class="mono">{{ rec.successfully_parsed }}</span></div>
+            <div><strong>Rejected:</strong> <span class="mono">{{ rec.rejected_count }}</span></div>
+            <div><strong>Duplicates removed:</strong> <span class="mono">{{ rec.duplicates_removed }}</span></div>
+            <div><strong>Persisted unique:</strong> <span class="mono">{{ rec.persisted_unique }}</span></div>
+            <div><strong>Verified (identity):</strong> <span class="mono">{{ rec.verified_count }}</span></div>
+            <div><strong>Unresolved:</strong> <span class="mono">{{ rec.unresolved_count }}</span></div>
+            <div><strong>Retraction findings:</strong> <span class="mono">{{ rec.retraction_findings_count }}</span></div>
+          </div>
+          <div class="subtle" style="margin-top: var(--space-2);">
+            Invariants:
+            Detected ({{ rec.total_detected }}) = Parsed ({{ rec.successfully_parsed }}) + Rejected ({{ rec.rejected_count }}) [{{ 'OK' if rec.extraction_invariant_ok else 'MISMATCH' }}]
+            &middot;
+            Parsed ({{ rec.successfully_parsed }}) = Persisted ({{ rec.persisted_unique }}) + Duplicates ({{ rec.duplicates_removed }}) [{{ 'OK' if rec.persistence_invariant_ok else 'MISMATCH' }}]
+          </div>
+          {% if rec.rejected_entries %}
+            <details style="margin-top: var(--space-2);">
+              <summary style="cursor: pointer; color: var(--text-primary);">Rejected entries ({{ rec.rejected_count }})</summary>
+              <ul style="margin: 4px 0 0 16px; padding: 0;">
+                {% for rj in rec.rejected_entries %}
+                  <li><span class="mono">{{ rj.reason }}</span>: {{ rj.text }}</li>
+                {% endfor %}
+              </ul>
+            </details>
+          {% endif %}
+          {% if rec.duplicate_entries %}
+            <details style="margin-top: var(--space-2);">
+              <summary style="cursor: pointer; color: var(--text-primary);">Explicitly documented duplicates ({{ rec.duplicates_removed }})</summary>
+              <ul style="margin: 4px 0 0 16px; padding: 0;">
+                {% for dp in rec.duplicate_entries %}
+                  <li>Ref #{{ dp.seq }} duplicate of #{{ dp.duplicate_of_seq }} (<span class="mono">{{ dp.reason }}</span>): {{ dp.text }}</li>
+                {% endfor %}
+              </ul>
+            </details>
+          {% endif %}
+        </div>
+      {% endif %}
     </div>
 
     {# ================= Banners — docs/08 §10 ================= #}
@@ -428,10 +582,21 @@
     {% for item in visible_items %}
       <article class="ref-card ref-card--{{ item.css_key }}">
         <div class="ref-card__head">
-          <span class="chip chip--{{ item.css_key }}">
-            <span class="chip__icon" aria-hidden="true">{{ item.icon }}</span>
-            {{ item.headline }}
-          </span>
+          <div style="display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);">
+            <span class="chip chip--{{ item.css_key }}">
+              <span class="chip__icon" aria-hidden="true">{{ item.icon }}</span>
+              {{ item.headline }}
+            </span>
+            {% if item.is_identity_confirmed %}
+              <span class="subtle" style="font-size: var(--text-xs);">
+                Paper identity confirmed{% if item.confidence_percent is not none %} ({{ item.confidence_percent }}%){% endif %} &middot; Retraction status verified
+              </span>
+            {% elif item.paper_id and item.confidence_percent is not none and item.confidence_percent >= match_threshold_percent %}
+              <span class="subtle" style="font-size: var(--text-xs);">
+                Paper identity confirmed ({{ item.confidence_percent }}%) &middot; Insufficient retraction evidence
+              </span>
+            {% endif %}
+          </div>
           <span class="ref-card__seq">Reference {{ item.seq }}</span>
         </div>
 
@@ -452,6 +617,11 @@
             <span>{{ item.doi }}</span>
             <a href="https://doi.org/{{ item.doi }}" rel="noopener nofollow"
                target="_blank" style="font-size: var(--text-xs)">open &#8599;</a>
+            {% if item.is_preprint_to_journal %}
+              <span class="subtle" style="margin-left: var(--space-2); font-size: var(--text-xs);">
+                (linked from <span class="mono">arXiv:{{ item.submitted_arxiv }}</span> preprint)
+              </span>
+            {% endif %}
           </div>
         {% endif %}
 
@@ -474,6 +644,7 @@
               </p>
             {% endfor %}
             {{ source_row(item) }}
+            {{ journal_indexing(item) }}
             {{ chain_link(report, item) }}
           </div>
 
@@ -501,6 +672,7 @@
               venue. Listings change and our copy may be out of date.
             </p>
             {{ source_row(item) }}
+            {{ journal_indexing(item) }}
           </div>
 
         {# ---------- CHAIN_RISK — docs/08 §6.5 ---------- #}
@@ -516,17 +688,24 @@
             </p>
             {{ depth_bars(item) }}
             {{ source_row(item) }}
+            {{ journal_indexing(item) }}
             {{ chain_link(report, item) }}
           </div>
 
         {# ---------- UNVERIFIABLE — docs/08 §6.4, design most carefully ---------- #}
         {% elif item.verdict == 'UNVERIFIABLE' %}
           <div class="ref-card__body">
+            <p style="margin-bottom: var(--space-2); font-size: var(--text-xs);">
+              <strong>Identity Status:</strong> <span class="mono">{{ item.identity_status }}</span>
+            </p>
             <p>
               We could not confidently match this reference to a known
-              paper{% if not item.doi %} &mdash; no DOI was present in the
-              reference text{% endif %}.{% if item.confidence_percent is not none %}
-              The best match scored {{ item.confidence_percent }}% confidence,
+              paper{% if not item.has_any_identifier %} &mdash; no DOI or scholarly
+              identifier (arXiv, PMID, PMCID) was present in the reference text{% elif item.submitted_arxiv and not item.submitted_doi %} &mdash;
+              detected identifier <span class="mono">arXiv:{{ item.submitted_arxiv }}</span>{% elif item.submitted_pmid and not item.submitted_doi %} &mdash;
+              detected identifier <span class="mono">PMID:{{ item.submitted_pmid }}</span>{% elif item.submitted_pmcid and not item.submitted_doi %} &mdash;
+              detected identifier <span class="mono">PMCID:{{ item.submitted_pmcid }}</span>{% endif %}.{% if item.confidence_percent is not none %}
+              The best candidate scored {{ item.confidence_percent }}% confidence,
               below the {{ match_threshold_percent }}% we require before
               asserting anything about a paper.{% endif %}
             </p>
@@ -537,8 +716,33 @@
             #}
             <p class="ref-card__disclaimer">
               <strong>This does NOT mean the paper is retracted or invalid</strong>
-              &mdash; it means we could not check it. Please verify manually.
+              &mdash; it means we could not confirm its identity. Please verify manually.
             </p>
+
+            {% if item.is_doi_mismatch or (item.paper_id and item.title) %}
+              <div style="margin-top: var(--space-3); padding: var(--space-3); background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--radius-sm); font-size: var(--text-xs);">
+                <strong style="display: block; margin-bottom: var(--space-2); color: var(--text-primary);">
+                  {% if item.is_doi_mismatch %}Identity Mismatch Comparison{% else %}Unconfirmed Candidate Comparison{% endif %}
+                </strong>
+                <div style="display: grid; gap: 4px; color: var(--text-secondary);">
+                  <div><strong>Submitted reference:</strong> {{ item.raw_reference }}</div>
+                  {% if item.submitted_doi %}<div><strong>Submitted DOI:</strong> <span class="mono">{{ item.submitted_doi }}</span></div>{% endif %}
+                  <div><strong>Candidate title:</strong> {{ item.title }}</div>
+                  {% if item.candidate_doi %}<div><strong>Candidate DOI:</strong> <span class="mono">{{ item.candidate_doi }}</span></div>{% endif %}
+                  <div>
+                    {% if item.title_similarity_pct is not none %}<strong>Title similarity:</strong> {{ item.title_similarity_pct }}% &middot; {% endif %}
+                    {% if item.year_match is not none %}<strong>Year match:</strong> {{ 'Yes' if item.year_match else 'No' }} &middot; {% endif %}
+                    {% if item.confidence_percent is not none %}<strong>Match confidence:</strong> {{ item.confidence_percent }}%{% endif %}
+                  </div>
+                </div>
+              </div>
+            {% endif %}
+
+            {% if item.has_unconfirmed_retraction_candidate %}
+              <div class="banner banner--warning" style="margin-top: var(--space-3); padding: var(--space-2) var(--space-3); font-size: var(--text-sm)">
+                Candidate records indicate possible retraction information, but the publication identity could not be confirmed. These results have not been attributed to the submitted reference.
+              </div>
+            {% endif %}
 
             {# Also non-negotiable: without the list of what was tried, the user
                cannot tell whether to trust the gap. #}
@@ -555,6 +759,29 @@
 
             {{ source_row(item) }}
 
+            {% if item.candidate_sources %}
+              <div style="margin-top: var(--space-3);">
+                <p class="field__hint" style="font-size: var(--text-xs); margin-bottom: var(--space-1);">
+                  <strong>Unconfirmed candidate source results</strong> (not attributed to submitted reference):
+                </p>
+                <div class="sources">
+                  {% for source in item.candidate_sources %}
+                    <span class="source source--{{ source.css_class }}">
+                      {% if source.url %}
+                        <a href="{{ source.url }}" target="_blank" rel="noopener nofollow"
+                           style="color: inherit; text-decoration: underline dotted">
+                          <span class="source__name">{{ source.label }} &#8599;</span>
+                        </a>
+                      {% else %}
+                        <span class="source__name">{{ source.label }}</span>
+                      {% endif %}
+                      <span class="source__state">{{ source.state }}</span>
+                    </span>
+                  {% endfor %}
+                </div>
+              </div>
+            {% endif %}
+
             {% if item.title or item.raw_reference %}
               <p style="margin-top: var(--space-3)">
                 <a rel="noopener nofollow" target="_blank"
@@ -567,23 +794,77 @@
         {# ---------- NOT_APPLICABLE ---------- #}
         {% elif item.verdict == 'NOT_APPLICABLE' %}
           <div class="ref-card__body">
-            <p>
-              This is recorded as a
-              <strong>{{ item.reference_type|replace('_', ' ') }}</strong>.
-              Books, standards, datasets and web pages are not retracted in the
-              way journal articles are, so this reference is not scored on that
-              axis.
+            {% set nav = item.non_article_verification %}
+            <div style="display: grid; gap: 6px; font-size: var(--text-xs); color: var(--text-secondary); padding: var(--space-3); background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--radius-sm);">
+              <div>
+                <strong>Reference Type:</strong>
+                <span class="mono">{{ (nav.reference_category if nav else item.reference_category)|upper }}</span>
+                {% if item.classification_confidence is not none %}
+                  &middot; <span class="subtle">Classification confidence:</span> {{ (item.classification_confidence * 100)|round|int }}%
+                {% endif %}
+              </div>
+              {% if nav %}
+                <div>
+                  <strong>Identity Verification:</strong>
+                  <span class="mono">{{ nav.identity_status }}</span>
+                  {% if nav.verification_method %} &middot; <span class="subtle">Method:</span> {{ nav.verification_method }}{% endif %}
+                </div>
+                {% if nav.organization or nav.title or nav.year %}
+                  <div>
+                    {% if nav.organization %}<strong>Author / Organization:</strong> {{ nav.organization }}{% endif %}
+                    {% if nav.title %}{% if nav.organization %} &middot; {% endif %}<strong>Title:</strong> {{ nav.title }}{% endif %}
+                    {% if nav.year %} &middot; <strong>Year:</strong> {{ nav.year }}{% endif %}
+                  </div>
+                {% endif %}
+                {% if nav.url %}
+                  <div>
+                    <strong>URL:</strong>
+                    <a href="{{ nav.url }}" target="_blank" rel="noopener nofollow" style="text-decoration: underline dotted;">{{ nav.url }} &#8599;</a>
+                    {% if nav.url_check %}
+                      &middot; <strong>HTTP Status:</strong>
+                      <span class="mono">{{ nav.url_check.http_status or nav.url_check.error or 'checked' }}</span>
+                      {% if nav.url_check.domain %} ({{ nav.url_check.domain }}){% endif %}
+                    {% endif %}
+                  </div>
+                {% endif %}
+                {% if nav.doi %}<div><strong>DOI:</strong> <span class="mono">{{ nav.doi }}</span></div>{% endif %}
+                {% if nav.isbn %}<div><strong>ISBN:</strong> <span class="mono">{{ nav.isbn }}</span></div>{% endif %}
+                {% if nav.standard_id %}<div><strong>Standard ID:</strong> <span class="mono">{{ nav.standard_id }}</span></div>{% endif %}
+                {% if nav.patent_id %}<div><strong>Patent ID:</strong> <span class="mono">{{ nav.patent_id }}</span></div>{% endif %}
+                {% if nav.applicable_checks %}
+                  <div><strong>Applicable Checks:</strong> {{ nav.applicable_checks|join(', ') }}</div>
+                {% endif %}
+                <div>
+                  <strong>Retraction Applicability:</strong> <span class="mono">{{ item.retraction_applicability }}</span>
+                  &middot; <strong>Retraction Status:</strong> <span class="mono">{{ item.retraction_status_label }}</span>
+                  {% if nav.reference_category == 'DATASET' %}
+                    &middot; <strong>Dataset Verification:</strong> <span class="mono">{{ 'VERIFIED' if nav.identity_status == 'DATASET_IDENTIFIED' else nav.identity_status }}</span>
+                  {% elif nav.reference_category in ('WEBSITE', 'ORGANIZATION_REPORT', 'SOFTWARE') %}
+                    &middot; <strong>Website Verification:</strong> <span class="mono">{{ 'VERIFIED' if nav.identity_status == 'WEBSITE_IDENTIFIED' else nav.identity_status }}</span>
+                  {% endif %}
+                </div>
+                {% if nav.checked_at %}
+                  <div class="subtle">Verified {{ nav.checked_at }}</div>
+                {% endif %}
+              {% endif %}
+            </div>
+            <p style="margin-top: var(--space-2)">
+              {{ nav.explanation if nav and nav.explanation else 'This reference is not a scholarly journal article, so journal retraction verification does not apply.' }}
             </p>
             <p class="field__hint" style="margin-top: var(--space-2)">
-              Distinct from &ldquo;could not verify&rdquo;: we identified this
-              reference, it is simply not the kind of work a retraction notice
-              applies to.
+              Distinct from &ldquo;could not verify&rdquo;: NOT_APPLICABLE means article retraction checks do not apply to this reference type, not that the source is peer-reviewed or automatically trustworthy.
             </p>
           </div>
 
         {# ---------- CLEAN ---------- #}
         {% elif item.verdict == 'CLEAN' %}
           <div class="ref-card__body">
+            <p style="margin-bottom: var(--space-2); font-size: var(--text-xs); color: var(--text-secondary);">
+              <strong>Reference Type:</strong> <span class="mono">{{ item.reference_category }}</span>
+              &middot; <strong>Identity:</strong> <span class="mono">{{ item.identity_status }}</span>
+              &middot; <strong>Retraction Applicability:</strong> <span class="mono">{{ item.retraction_applicability }}</span>
+              &middot; <strong>Retraction Status:</strong> <span class="mono">{{ item.retraction_status_label }}</span>
+            </p>
             <p>
               Matched with
               {% if item.confidence_percent is not none %}{{ item.confidence_percent }}% confidence{% else %}high confidence{% endif %}
@@ -591,6 +872,7 @@
               No retraction notices or expressions of concern were found in checked sources under configured verification rules.
             </p>
             {{ source_row(item) }}
+            {{ journal_indexing(item) }}
 
             {% if not item.refs_data_available %}
               {# The coverage distinction, surfaced per-item. 41% of real works

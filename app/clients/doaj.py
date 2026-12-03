@@ -39,8 +39,11 @@ uses on paper titles rather than inventing a second one.
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from app.clients.base import (
@@ -79,9 +82,12 @@ class DoajAnswer:
     status: str
     queried_name: str
     matched_title: str | None = None
+    matched_issn: str | None = None
+    publisher: str | None = None
     total_results: int = 0
     candidate_titles: list[str] = field(default_factory=list)
     source_url: str | None = None
+    checked_at: str | None = None
 
     # Strictly a FAILURE: DOAJ was asked and something went wrong.
     error: str | None = None
@@ -123,6 +129,20 @@ class DoajAnswer:
         return "DOAJ has no opinion on this venue."
 
 
+_ISSN_RE = re.compile(r"^(\d{4})-?(\d{3}[\dX])$", re.IGNORECASE)
+
+
+def normalise_issn(raw: str | None) -> str | None:
+    """Return canonical 'XXXX-XXXX' ISSN (uppercase X), or None if invalid."""
+    if not raw:
+        return None
+    cleaned = raw.strip().upper()
+    m = _ISSN_RE.match(cleaned)
+    if not m:
+        return None
+    return f"{m.group(1)}-{m.group(2)}"
+
+
 def titles_match(queried: str, candidate: str) -> bool:
     """Whether a DOAJ result is the journal that was asked about.
 
@@ -152,6 +172,8 @@ class DoajClient:
     def __init__(self, *, redis_client=None, timeout: float = 20.0):
         limiter = (RedisRateLimiter(redis_client, "doaj", REQUESTS_PER_SECOND)
                    if redis_client is not None else None)
+        self._redis = redis_client
+        self._cache: dict[str, DoajAnswer] = {}
         self._http = HttpClient(
             base_url=BASE_URL,
             # DOAJ asks for identification in its API guidance, and a
@@ -165,51 +187,179 @@ class DoajClient:
     def request_count(self) -> int:
         return self._http.request_count
 
-    def lookup_journal(self, name: str, *,
-                       venue_kind: str = "journal") -> DoajAnswer:
-        """Ask DOAJ about one journal name.
+    def _cache_get(self, key: str) -> DoajAnswer | None:
+        if key in self._cache:
+            return self._cache[key]
+        if self._redis is not None:
+            try:
+                raw = self._redis.get(f"ric:cache:doaj:{key}")
+                if raw:
+                    data = json.loads(raw)
+                    ans = DoajAnswer(**data)
+                    self._cache[key] = ans
+                    return ans
+            except Exception:
+                pass
+        return None
+
+    def _cache_set(self, key: str, ans: DoajAnswer) -> None:
+        if ans.status == STATUS_UNKNOWN and ans.error:
+            return  # do not cache transient upstream failures
+        self._cache[key] = ans
+        if self._redis is not None:
+            try:
+                self._redis.setex(
+                    f"ric:cache:doaj:{key}",
+                    86400,
+                    json.dumps({
+                        "status": ans.status,
+                        "queried_name": ans.queried_name,
+                        "matched_title": ans.matched_title,
+                        "matched_issn": ans.matched_issn,
+                        "publisher": ans.publisher,
+                        "total_results": ans.total_results,
+                        "candidate_titles": ans.candidate_titles,
+                        "source_url": ans.source_url,
+                        "checked_at": ans.checked_at,
+                        "error": ans.error,
+                        "not_indexed": ans.not_indexed,
+                    }),
+                )
+            except Exception:
+                pass
+
+    def lookup_journal(
+        self,
+        name: str,
+        *,
+        issn: str | None = None,
+        print_issn: str | None = None,
+        electronic_issn: str | None = None,
+        venue_kind: str = "journal",
+    ) -> DoajAnswer:
+        """Ask DOAJ about one journal by exact ISSN(s) first, then exact normalized title.
 
         Returns UNKNOWN without making a request when DOAJ cannot
         meaningfully answer — a conference or a preprint server — so the
         decision not to ask is recorded as explicitly as an answer would be.
         """
         queried = (name or "").strip()
-        if not queried:
+        issns: list[str] = []
+        for raw_issn in (issn, print_issn, electronic_issn):
+            norm = normalise_issn(raw_issn)
+            if norm and norm not in issns:
+                issns.append(norm)
+
+        if not queried and not issns:
             return DoajAnswer(status=STATUS_UNKNOWN, queried_name="",
-                              error="no venue name")
+                              error="no venue name or issn")
 
         if venue_kind not in ANSWERABLE_KINDS:
             return DoajAnswer(
-                status=STATUS_UNKNOWN, queried_name=queried,
+                status=STATUS_UNKNOWN, queried_name=queried or (issns[0] if issns else ""),
                 not_indexed=f"DOAJ does not index {venue_kind} venues",
             )
 
-        # A quoted phrase against the title field. Unquoted, a multi-word
-        # name is treated as separate terms and returns anything sharing a
-        # word with it — which is a far larger haystack for the equality test
-        # below to sift, for no gain.
+        cache_key = f"{'|'.join(issns)}::{normalise_for_compare(queried)}"
+        cached = self._cache_get(cache_key)
+        if cached is not None:
+            return cached
+
+        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        # 1. Exact ISSN lookup (authoritative when available)
+        for cand_issn in issns:
+            issn_query = f'issn:"{cand_issn}"'
+            try:
+                payload = self._http.get(
+                    f"/search/journals/{issn_query}",
+                    params={"pageSize": 5},
+                )
+                ans = self._interpret_issn(queried or cand_issn, cand_issn, payload, now_iso)
+                if ans.status == STATUS_LISTED:
+                    self._cache_set(cache_key, ans)
+                    return ans
+            except UpstreamNotFound:
+                logger.warning("DOAJ returned 404 for ISSN search; endpoint moved?")
+                return DoajAnswer(
+                    status=STATUS_UNKNOWN, queried_name=queried or cand_issn,
+                    error="search endpoint not found", checked_at=now_iso,
+                )
+            except UpstreamError as exc:
+                logger.warning("DOAJ ISSN lookup failed for %s: %s", cand_issn, type(exc).__name__)
+                return DoajAnswer(
+                    status=STATUS_UNKNOWN, queried_name=queried or cand_issn,
+                    error=type(exc).__name__, checked_at=now_iso,
+                )
+
+        if not queried:
+            ans = DoajAnswer(
+                status=STATUS_NOT_LISTED, queried_name=issns[0],
+                checked_at=now_iso,
+            )
+            self._cache_set(cache_key, ans)
+            return ans
+
+        # 2. Exact normalized title lookup
         query = f'bibjson.title:"{self._escape(queried)}"'
 
         try:
             payload = self._http.get(f"/search/journals/{query}",
                                       params={"pageSize": 10})
         except UpstreamNotFound:
-            # DOAJ returns results rather than 404 for an unmatched search,
-            # so a 404 here means the endpoint moved, not that the journal is
-            # absent. Reporting it as NOT_LISTED would flag every venue in
-            # the corpus the day DOAJ changes its URL scheme.
             logger.warning("DOAJ returned 404 for a search; endpoint moved?")
             return DoajAnswer(status=STATUS_UNKNOWN, queried_name=queried,
-                              error="search endpoint not found")
+                              error="search endpoint not found", checked_at=now_iso)
         except UpstreamError as exc:
             logger.warning("DOAJ lookup failed for %r: %s",
                            queried[:60], type(exc).__name__)
             return DoajAnswer(status=STATUS_UNKNOWN, queried_name=queried,
-                              error=type(exc).__name__)
+                              error=type(exc).__name__, checked_at=now_iso)
 
-        return self._interpret(queried, payload)
+        ans = self._interpret(queried, payload, now_iso)
+        self._cache_set(cache_key, ans)
+        return ans
 
-    def _interpret(self, queried: str, payload: dict) -> DoajAnswer:
+    def _interpret_issn(
+        self,
+        queried_name: str,
+        queried_issn: str,
+        payload: dict,
+        checked_at: str,
+    ) -> DoajAnswer:
+        results = payload.get("results") or []
+        total = int(payload.get("total") or 0)
+        for entry in results:
+            bibjson = (entry or {}).get("bibjson") or {}
+            entry_issns = {
+                normalise_issn(bibjson.get("pissn")),
+                normalise_issn(bibjson.get("eissn")),
+            }
+            if queried_issn in entry_issns:
+                title = str(bibjson.get("title") or queried_name)
+                publisher = ((bibjson.get("publisher") or {}).get("name")
+                             if isinstance(bibjson.get("publisher"), dict)
+                             else bibjson.get("publisher"))
+                url = f"https://doaj.org/toc/{entry['id']}" if entry.get("id") else None
+                return DoajAnswer(
+                    status=STATUS_LISTED,
+                    queried_name=queried_name,
+                    matched_title=title,
+                    matched_issn=queried_issn,
+                    publisher=str(publisher) if publisher else None,
+                    total_results=total,
+                    candidate_titles=[title],
+                    source_url=url,
+                    checked_at=checked_at,
+                )
+        return DoajAnswer(
+            status=STATUS_NOT_LISTED,
+            queried_name=queried_name,
+            total_results=total,
+            checked_at=checked_at,
+        )
+
+    def _interpret(self, queried: str, payload: dict, checked_at: str | None = None) -> DoajAnswer:
         results = payload.get("results") or []
         total = int(payload.get("total") or 0)
 
@@ -221,19 +371,36 @@ class DoajClient:
                 if value:
                     candidates.append(str(value))
 
-        for candidate in candidates:
-            if titles_match(queried, candidate):
-                return DoajAnswer(
-                    status=STATUS_LISTED, queried_name=queried,
-                    matched_title=candidate, total_results=total,
-                    candidate_titles=candidates[:5],
-                    source_url=self._journal_url(results, candidate),
-                )
+        for entry in results:
+            bibjson = (entry or {}).get("bibjson") or {}
+            for key in ("title", "alternate_title"):
+                candidate = bibjson.get(key)
+                if candidate and titles_match(queried, str(candidate)):
+                    matched_issn = (
+                        normalise_issn(bibjson.get("pissn"))
+                        or normalise_issn(bibjson.get("eissn"))
+                    )
+                    publisher = ((bibjson.get("publisher") or {}).get("name")
+                                 if isinstance(bibjson.get("publisher"), dict)
+                                 else bibjson.get("publisher"))
+                    url = f"https://doaj.org/toc/{entry['id']}" if entry.get("id") else None
+                    return DoajAnswer(
+                        status=STATUS_LISTED,
+                        queried_name=queried,
+                        matched_title=str(candidate),
+                        matched_issn=matched_issn,
+                        publisher=str(publisher) if publisher else None,
+                        total_results=total,
+                        candidate_titles=candidates[:5],
+                        source_url=url,
+                        checked_at=checked_at,
+                    )
 
         # Asked and answered: DOAJ holds nothing equivalent to this name.
         return DoajAnswer(
             status=STATUS_NOT_LISTED, queried_name=queried,
             total_results=total, candidate_titles=candidates[:5],
+            checked_at=checked_at,
         )
 
     @staticmethod

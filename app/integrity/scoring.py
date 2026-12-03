@@ -102,6 +102,37 @@ CRITICAL = "CRITICAL"
 # DECISIONS.md M1. Also written into trg_before_insert_report_item, so the
 # database enforces the same floor independently of this module.
 MATCH_CONFIDENCE_THRESHOLD = 0.820
+AMBIGUOUS_CONFIDENCE_FLOOR = 0.550
+
+# Explicit publication identity outcomes (kept separate from retraction status)
+IDENTITY_CONFIRMED = "IDENTITY_CONFIRMED"
+IDENTITY_AMBIGUOUS = "IDENTITY_AMBIGUOUS"
+IDENTITY_UNCONFIRMED = "IDENTITY_UNCONFIRMED"
+IDENTITY_DATA_UNAVAILABLE = "DATA_UNAVAILABLE"
+
+
+def classify_identity_status(
+    *,
+    paper_id: int | None,
+    match_confidence: float | None,
+    identity_confirmed: bool,
+    degraded: bool = False,
+    is_conflict: bool = False,
+) -> str:
+    """Classify publication identity outcome using configurable thresholds."""
+    if identity_confirmed:
+        return IDENTITY_CONFIRMED
+    if degraded and paper_id is None:
+        return IDENTITY_DATA_UNAVAILABLE
+    if is_conflict:
+        return IDENTITY_AMBIGUOUS
+    if paper_id is not None and match_confidence is not None:
+        try:
+            if float(match_confidence) >= AMBIGUOUS_CONFIDENCE_FLOOR:
+                return IDENTITY_AMBIGUOUS
+        except (TypeError, ValueError):
+            pass
+    return IDENTITY_UNCONFIRMED
 
 
 def gate_verdict_on_match(verdict: str, match_confidence: float | None) -> str:

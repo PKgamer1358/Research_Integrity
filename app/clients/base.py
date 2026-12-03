@@ -448,7 +448,14 @@ class HttpClient:
 
                 if status in RETRYABLE_STATUS and attempt < self._max_retries:
                     self.retry_count += 1
-                    self._sleep(self._backoff_delay(attempt))
+                    delay = self._backoff_delay(attempt)
+                    retry_after = response.headers.get("Retry-After") if hasattr(response, "headers") and response.headers else None
+                    if retry_after is not None:
+                        try:
+                            delay = max(delay, min(float(retry_after), 5.0))
+                        except (TypeError, ValueError):
+                            pass
+                    self._sleep(delay)
                     continue
 
                 if status in RETRYABLE_STATUS:

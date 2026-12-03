@@ -438,6 +438,12 @@ def _read_upload(upload, config) -> tuple[str, str, str]:
 
     logger.info("extracted %d chars from a %d-page PDF",
                 extracted.chars, extracted.page_count)
+    if extracted.page_count > 0 and len(extracted.text.strip()) < 40:
+        raise _UploadProblem(
+            "This PDF appears to be scanned or image-based and contains no extractable text. "
+            "OCR is required before references can be extracted — please run OCR on the PDF "
+            "or paste the references directly."
+        )
     return extracted.text, checked.original_name, "pdf_upload"
 
 

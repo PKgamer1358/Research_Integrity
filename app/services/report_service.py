@@ -78,6 +78,30 @@ class DepthBar:
         return self.total > 0
 
 
+@dataclass(frozen=True)
+class JournalIndexingView:
+    """Journal-level indexing status displayed separately from paper retraction."""
+
+    journal_name: str | None = None
+    issn: str | None = None
+    print_issn: str | None = None
+    electronic_issn: str | None = None
+    journal_url: str | None = None
+    ugc_care_status: str = "DATA_UNAVAILABLE"
+    ugc_care_coverage_period: str | None = None
+    ugc_care_pub_comparison: str | None = None
+    ugc_care_source_date: str | None = None
+    ugc_care_verified_at: str | None = None
+    ugc_care_source_name: str | None = None
+    ugc_care_source_doc: str | None = None
+    ugc_care_note: str | None = None
+    doaj_status: str = "UNKNOWN"
+    doaj_source_url: str | None = None
+    doaj_verified_at: str | None = None
+    doaj_source_name: str | None = None
+    suggestive_parameters: list[dict[str, str]] = field(default_factory=list)
+
+
 @dataclass
 class ReportItemView:
     """One reference card, fully resolved for rendering."""
@@ -101,23 +125,48 @@ class ReportItemView:
     venue_name: str | None = None
     venue_publisher: str | None = None
     reference_type: str = "unknown"
+    reference_category: str = "JOURNAL_ARTICLE"
+    classification_confidence: float | None = None
+    retraction_applicability: str = "APPLICABLE"
+    retraction_status_label: str = "NO_RETRACTION_FOUND"
+    non_article_verification: dict | None = None
 
     match_confidence: float | None = None
     match_method: str = "none"
     risk_score: float = 0.0
 
     sources: list[SourceRow] = field(default_factory=list)
+    candidate_sources: list[SourceRow] = field(default_factory=list)
+    has_unconfirmed_retraction_candidate: bool = False
+    is_identity_confirmed: bool = True
+    identity_status: str = "IDENTITY_CONFIRMED"
+    successful_sources: list[str] = field(default_factory=list)
+    failed_sources: list[str] = field(default_factory=list)
+    submitted_doi: str | None = None
+    submitted_arxiv: str | None = None
+    submitted_pmid: str | None = None
+    submitted_pmcid: str | None = None
+    has_any_identifier: bool = False
+    is_preprint_to_journal: bool = False
+    candidate_doi: str | None = None
+    submitted_year: int | None = None
+    title_similarity_pct: int | None = None
+    year_match: bool | None = None
+    is_doi_mismatch: bool = False
     disagreement: bool = False
     degraded: bool = False
     notes: list[str] = field(default_factory=list)
 
     notices: list[dict] = field(default_factory=list)
     listings: list[dict] = field(default_factory=list)
+    journal_indexing: JournalIndexingView | None = None
 
     depth_bars: list[DepthBar] = field(default_factory=list)
     chain_retracted_total: int = 0
     chain_nodes_total: int = 0
     refs_data_available: bool = False
+    candidate_refs_data_available: bool = False
+    candidate_chain_nodes_total: int = 0
 
     attempted: list[str] = field(default_factory=list)
     diagnostic_reason: str | None = None
@@ -184,6 +233,34 @@ class ReportItemView:
         return " | ".join(self.notes) if self.notes else "Status verified."
 
 
+@dataclass(frozen=True)
+class ReconciliationView:
+    """Reference-count reconciliation across extraction, deduplication, DB, and report."""
+
+    total_detected: int
+    successfully_parsed: int
+    rejected_count: int
+    duplicates_removed: int
+    persisted_unique: int
+    submitted_for_verification: int
+    verified_count: int
+    unresolved_count: int
+    retraction_findings_count: int
+    not_applicable_count: int
+    merged_doi_lines: int = 0
+    split_strategy: str = "unknown"
+    rejected_entries: list[dict] = field(default_factory=list)
+    duplicate_entries: list[dict] = field(default_factory=list)
+
+    @property
+    def extraction_invariant_ok(self) -> bool:
+        return self.total_detected == (self.successfully_parsed + self.rejected_count)
+
+    @property
+    def persistence_invariant_ok(self) -> bool:
+        return self.successfully_parsed == (self.persisted_unique + self.duplicates_removed)
+
+
 @dataclass
 class ReportView:
     report_id: int
@@ -208,6 +285,7 @@ class ReportView:
     submitted_at: datetime | None = None
     source_kind: str | None = None
     document_title: str | None = None
+    reconciliation: ReconciliationView | None = None
 
     @property
     def papers_examined(self) -> int:
@@ -249,23 +327,11 @@ class ReportView:
 
     @property
     def coverage_gap_count(self) -> int:
-        """Items where we hold no citation data.
-
-        Reported separately from verdicts because 41% of real works have none
-        (data-inspection.md §10.1), and "no risky citations found" must stay
-        distinguishable from "we hold no citation data".
-
-        A populated chain disqualifies an item regardless of the flag.
-        refs_data_available comes from paper.refs_fetched_at, which records
-        whether an upstream source was ASKED for a reference list — and
-        citation rows can arrive without that having happened. Counting on
-        the flag alone put "3 reference(s) have no citation data held at all"
-        in the PDF's provenance block on the same page as "depth 1: 1 of 18",
-        which reads as the report contradicting itself and costs the reader
-        their trust in both numbers.
-        """
+        """Confirmed items where we hold no citation data."""
         return sum(1 for i in self.items
-                   if not i.refs_data_available
+                   if i.verdict != UNVERIFIABLE
+                   and i.is_identity_confirmed
+                   and not i.refs_data_available
                    and i.chain_nodes_total == 0
                    and i.doi is not None)
 
@@ -275,14 +341,56 @@ class ReportView:
         return len(self.items) or self.reference_count
 
     @property
+    def references_identified_count(self) -> int:
+        """Submitted references whose publication identity was confirmed (>= 82% threshold)."""
+        return sum(
+            1 for i in self.items
+            if i.verdict != UNVERIFIABLE and i.is_identity_confirmed
+        )
+
+    @property
     def references_with_citation_data_count(self) -> int:
-        """References where citation relationship metadata (outgoing reference list) is available."""
-        return sum(1 for i in self.items if i.refs_data_available or i.chain_nodes_total > 0)
+        """Confirmed references where citation relationship metadata lookup succeeded."""
+        return sum(
+            1 for i in self.items
+            if i.verdict != UNVERIFIABLE
+            and i.is_identity_confirmed
+            and (i.refs_data_available or i.chain_nodes_total > 0)
+        )
+
+    @property
+    def references_with_confirmed_citations_count(self) -> int:
+        """Confirmed references with at least one retrieved citation relationship edge."""
+        return sum(
+            1 for i in self.items
+            if i.verdict != UNVERIFIABLE
+            and i.is_identity_confirmed
+            and i.chain_nodes_total > 0
+        )
 
     @property
     def references_chains_examined_count(self) -> int:
-        """References whose citation chains (downstream network) were examined."""
-        return sum(1 for i in self.items if i.has_chain_data or (i.refs_data_available and i.paper_id is not None))
+        """Confirmed references whose citation-chain analysis completed."""
+        return sum(
+            1 for i in self.items
+            if i.verdict != UNVERIFIABLE
+            and i.is_identity_confirmed
+            and (i.has_chain_data or (i.refs_data_available and i.paper_id is not None))
+        )
+
+    @property
+    def unconfirmed_candidate_metadata_count(self) -> int:
+        """Unverified references where tentative candidate metadata was fetched (excluded from confirmed counts)."""
+        return sum(
+            1 for i in self.items
+            if (i.verdict == UNVERIFIABLE or not i.is_identity_confirmed)
+            and (
+                i.candidate_refs_data_available
+                or i.candidate_chain_nodes_total > 0
+                or i.refs_data_available
+                or i.chain_nodes_total > 0
+            )
+        )
 
     @property
     def missing_citation_explanation(self) -> str:
@@ -356,18 +464,22 @@ def _source_url(key: str, answer: dict, effective_doi: str | None) -> str | None
     return None
 
 
-def _source_rows(details: dict, effective_doi: str | None = None) -> list[SourceRow]:
-    """Build the per-source row.
+def _partition_source_rows(
+    details: dict,
+    effective_doi: str | None = None,
+    *,
+    identity_confirmed: bool = True,
+) -> tuple[list[SourceRow], list[SourceRow], bool]:
+    """Separate confirmed/neutral source responses from unconfirmed candidate results.
 
-    Four display states, kept distinct because collapsing them is exactly the
-    mistake docs/06 §1 rule 2 forbids:
-
-        error        we could not ask
-        not found    we asked; the source has no record
-        retracted    we asked; it says retracted
-        no notice    we asked; it says nothing is wrong
+    When `identity_confirmed` is False (e.g., match confidence < 82% or DOI/title
+    mismatch), source records for the tentative candidate must NOT be shown as
+    confirmed RETRACTED/CLEAN evidence for the submitted reference.
     """
-    rows: list[SourceRow] = []
+    confirmed_rows: list[SourceRow] = []
+    candidate_rows: list[SourceRow] = []
+    has_unconfirmed_retraction = False
+
     for key, answer in (details.get("sources") or {}).items():
         if not isinstance(answer, dict):
             continue
@@ -376,26 +488,47 @@ def _source_rows(details: dict, effective_doi: str | None = None) -> list[Source
         url = _source_url(key, answer, effective_doi)
 
         if "not consulted" in error:
-            # DELIBERATELY not asked — DEMO_MODE, or the credit guard having
-            # tripped. Distinct from "unavailable", which implies something
-            # broke: one is a choice we made, the other is a failure, and
-            # telling the user the first as the second overstates how degraded
-            # the answer is.
-            rows.append(SourceRow(label, "not consulted", "unknown", url=url))
+            confirmed_rows.append(SourceRow(label, "not consulted", "unknown", url=url))
         elif error:
-            rows.append(SourceRow(label, "unavailable", "error", url=url))
+            confirmed_rows.append(SourceRow(label, "unavailable", "error", url=url))
         elif answer.get("found") is False:
-            rows.append(SourceRow(label, "no record of this paper", "unknown", url=url))
+            confirmed_rows.append(SourceRow(label, "no record of this paper", "unknown", url=url))
         elif answer.get("retracted") is True:
-            rows.append(SourceRow(label, "retracted", "positive", url=url))
+            if identity_confirmed:
+                confirmed_rows.append(SourceRow(label, "retracted", "positive", url=url))
+            else:
+                has_unconfirmed_retraction = True
+                candidate_rows.append(SourceRow(label, "candidate: retracted (unconfirmed)", "unknown", url=url))
         elif answer.get("concern") is True:
-            rows.append(SourceRow(label, "expression of concern", "positive", url=url))
+            if identity_confirmed:
+                confirmed_rows.append(SourceRow(label, "expression of concern", "positive", url=url))
+            else:
+                has_unconfirmed_retraction = True
+                candidate_rows.append(SourceRow(label, "candidate: concern (unconfirmed)", "unknown", url=url))
         elif answer.get("reinstated") is True:
-            rows.append(SourceRow(label, "reinstated", "positive", url=url))
+            if identity_confirmed:
+                confirmed_rows.append(SourceRow(label, "reinstated", "positive", url=url))
+            else:
+                candidate_rows.append(SourceRow(label, "candidate: reinstated (unconfirmed)", "unknown", url=url))
         elif answer.get("retracted") is False:
-            rows.append(SourceRow(label, "no notice recorded", "negative", url=url))
+            if identity_confirmed:
+                confirmed_rows.append(SourceRow(label, "no notice recorded", "negative", url=url))
+            else:
+                candidate_rows.append(SourceRow(label, "candidate: no notice (unconfirmed)", "unknown", url=url))
+        elif answer.get("found") is True:
+            if identity_confirmed:
+                confirmed_rows.append(SourceRow(label, "indexed (no retraction flag)", "unknown", url=url))
+            else:
+                candidate_rows.append(SourceRow(label, "candidate: indexed (unconfirmed)", "unknown", url=url))
         else:
-            rows.append(SourceRow(label, "no answer", "unknown", url=url))
+            confirmed_rows.append(SourceRow(label, "no answer", "unknown", url=url))
+
+    return confirmed_rows, candidate_rows, has_unconfirmed_retraction
+
+
+def _source_rows(details: dict, effective_doi: str | None = None) -> list[SourceRow]:
+    """Backwards-compatible wrapper returning confirmed/neutral source rows."""
+    rows, _, _ = _partition_source_rows(details, effective_doi, identity_confirmed=True)
     return rows
 
 
@@ -416,7 +549,15 @@ def _attempted(details: dict, item: dict) -> list[str]:
     return tried
 
 
-def _diagnostic_reason(item: dict, details: dict, effective_doi: str | None) -> str | None:
+def _diagnostic_reason(
+    item: dict,
+    details: dict,
+    effective_doi: str | None,
+    *,
+    is_doi_mismatch: bool = False,
+    has_unconfirmed_retraction: bool = False,
+    title_sim_pct: int | None = None,
+) -> str | None:
     """Explain why a reference could not be verified."""
     if item.get("verdict") != "UNVERIFIABLE":
         return None
@@ -424,10 +565,22 @@ def _diagnostic_reason(item: dict, details: dict, effective_doi: str | None) -> 
     sources = details.get("sources") or {}
     notes = details.get("notes") or []
 
+    if is_doi_mismatch:
+        sim_note = f" (title similarity {title_sim_pct}%)" if title_sim_pct is not None else ""
+        return (
+            f"DOI/title mismatch{sim_note}: the submitted DOI resolved to a different "
+            "candidate publication. Candidate status has not been attributed to your reference."
+        )
+
     # 1. Check matching confidence first: if matched below threshold, that is the direct cause
     conf = item.get("match_confidence")
     if conf is not None and conf < 0.820:
         pct = round(float(conf) * 100)
+        if has_unconfirmed_retraction:
+            return (
+                f"Candidate paper matched at only {pct}% confidence (below required 82% threshold). "
+                "Candidate retraction records were found, but identity is unconfirmed and not attributed."
+            )
         return (
             f"Candidate paper found but match confidence is only {pct}% "
             "(below required 82% threshold). Verification withheld to prevent false accusation."
@@ -494,21 +647,206 @@ def _diagnostic_reason(item: dict, details: dict, effective_doi: str | None) -> 
     return "Insufficient bibliographic evidence to confirm integrity status."
 
 
+def _build_journal_indexing(
+    venue_name: str | None,
+    listings_rows: list[dict],
+    venue_meta: dict | None,
+    *,
+    identity_confirmed: bool,
+    pub_year: int | None = None,
+    paper_doi: str | None = None,
+    source_labels: list[str] | None = None,
+    snapshot_loaded: bool = False,
+) -> JournalIndexingView | None:
+    if not identity_confirmed:
+        return None
+    jname = (venue_meta or {}).get("venue_name") or venue_name
+    if not jname and not listings_rows:
+        return None
+
+    from app.services.venue_service import (
+        assess_ugc_suggestive_parameters,
+        evaluate_historical_ugc_care,
+    )
+
+    meta = venue_meta or {}
+    p_issn = meta.get("print_issn")
+    e_issn = meta.get("electronic_issn")
+    issn_l = meta.get("issn_l")
+    issn = issn_l or p_issn or e_issn
+    by_list = {row.get("list_name"): row for row in listings_rows if row.get("list_name")}
+
+    ugc = by_list.get("UGC_CARE")
+    doaj = by_list.get("DOAJ")
+
+    def _fmt_date(val) -> str | None:
+        if val is None:
+            return None
+        if hasattr(val, "strftime"):
+            return val.strftime("%Y-%m-%d")
+        return str(val)[:10]
+
+    ugc_eval = evaluate_historical_ugc_care(
+        ugc,
+        pub_year=pub_year,
+        identity_confirmed=identity_confirmed,
+        snapshot_loaded=snapshot_loaded or bool(ugc),
+    )
+    doaj_status = doaj["status"] if doaj else "UNKNOWN"
+    j_url = (ugc or {}).get("journal_url") or (doaj or {}).get("source_url")
+
+    params = assess_ugc_suggestive_parameters(
+        journal_name=jname,
+        print_issn=p_issn,
+        electronic_issn=e_issn,
+        issn_l=issn_l,
+        publisher=meta.get("publisher"),
+        journal_url=j_url,
+        paper_doi=paper_doi,
+        doaj_status=doaj_status,
+        historical_ugc_status=ugc_eval["status"] or "DATA_UNAVAILABLE",
+        source_labels=source_labels or [],
+    )
+
+    return JournalIndexingView(
+        journal_name=jname,
+        issn=issn,
+        print_issn=p_issn,
+        electronic_issn=e_issn,
+        journal_url=j_url,
+        ugc_care_status=ugc_eval["status"] or "DATA_UNAVAILABLE",
+        ugc_care_coverage_period=ugc_eval["coverage_period"],
+        ugc_care_pub_comparison=ugc_eval["pub_date_comparison"],
+        ugc_care_source_date=_fmt_date((ugc or {}).get("source_pub_date")) or ("2025-07-16" if ugc else None),
+        ugc_care_verified_at=_fmt_date((ugc or {}).get("verified_at") or (ugc or {}).get("checked_date")),
+        ugc_care_source_name=(ugc or {}).get("source_name"),
+        ugc_care_source_doc=(ugc or {}).get("source_url") or ("https://www.ugc.gov.in/e-book/Final_list_of_UGC-CARE_journals.pdf" if ugc else None),
+        ugc_care_note=ugc_eval["note"],
+        doaj_status=doaj_status,
+        doaj_source_url=(doaj or {}).get("source_url"),
+        doaj_verified_at=_fmt_date((doaj or {}).get("verified_at") or (doaj or {}).get("checked_date")),
+        doaj_source_name=(doaj or {}).get("source_name") or ("DOAJ API v2" if doaj else None),
+        suggestive_parameters=params,
+    )
+
+
 def _build_item(item: dict, notices: dict, listings: dict,
-                authors: dict | None = None) -> ReportItemView:
+                authors: dict | None = None,
+                venue_meta: dict | None = None,
+                snapshot_loaded: bool = False) -> ReportItemView:
+    from app.integrity.scoring import MATCH_CONFIDENCE_THRESHOLD, classify_identity_status
+    from app.matching.doi import extract_identifiers, normalise_doi
+    from app.matching.matcher import extract_year, title_similarity
+
     details = _parse_details(item.get("details_json"))
     verdict = item["verdict"]
     look = presentation(verdict)
     paper_id = item.get("paper_id")
-    matched_doi = item.get("doi")
-    reference_doi = first_doi(item.get("raw_reference"))
-    effective_doi = matched_doi or reference_doi
+    raw_ref = item.get("raw_reference") or ""
+    matched_doi = normalise_doi(item.get("doi")) if item.get("doi") else None
+    identifiers = extract_identifiers(raw_ref)
+    submitted_doi = identifiers["doi"]
+    submitted_arxiv = identifiers["arxiv"]
+    submitted_pmid = identifiers["pmid"]
+    submitted_pmcid = identifiers["pmcid"]
+    has_any_identifier = bool(
+        submitted_doi or submitted_arxiv or submitted_pmid or submitted_pmcid
+    )
+    is_preprint_to_journal = bool(
+        submitted_arxiv
+        and matched_doi
+        and not matched_doi.startswith("10.48550/arxiv.")
+    )
+    effective_doi = matched_doi or submitted_doi
 
-    bars = [
+    conf = item.get("match_confidence")
+    identity_confirmed = (
+        verdict != UNVERIFIABLE
+        and paper_id is not None
+        and (conf is None or float(conf) >= MATCH_CONFIDENCE_THRESHOLD)
+    )
+
+    cand_title = item.get("title")
+    title_sim_pct = (
+        round(title_similarity(raw_ref, cand_title) * 100)
+        if (cand_title and raw_ref)
+        else None
+    )
+    sub_year = extract_year(raw_ref)
+    cand_year = item.get("pub_year")
+    year_match = (sub_year == cand_year) if (sub_year is not None and cand_year is not None) else None
+
+    is_doi_mismatch = bool(
+        (submitted_doi and matched_doi and submitted_doi != matched_doi)
+        or (
+            submitted_doi
+            and matched_doi
+            and submitted_doi == matched_doi
+            and not identity_confirmed
+            and title_sim_pct is not None
+            and title_sim_pct < 45
+        )
+    )
+
+    confirmed_rows, candidate_rows, has_unconfirmed_retraction = _partition_source_rows(
+        details,
+        effective_doi,
+        identity_confirmed=identity_confirmed,
+    )
+
+    all_source_rows = confirmed_rows + candidate_rows
+    failed_sources = [
+        s.label for s in all_source_rows
+        if s.css_class == "error" or s.state in ("unavailable", "not consulted")
+    ]
+    failed_set = set(failed_sources)
+    successful_sources = [s.label for s in all_source_rows if s.label not in failed_set]
+    identity_status = classify_identity_status(
+        paper_id=paper_id,
+        match_confidence=conf,
+        identity_confirmed=identity_confirmed,
+        degraded=bool(details.get("degraded")),
+        is_conflict=is_doi_mismatch,
+    )
+
+    raw_bars = [
         DepthBar(1, item.get("chain_retracted_d1") or 0, item.get("chain_total_d1") or 0),
         DepthBar(2, item.get("chain_retracted_d2") or 0, item.get("chain_total_d2") or 0),
         DepthBar(3, item.get("chain_retracted_d3") or 0, item.get("chain_total_d3") or 0),
     ]
+    raw_chain_nodes = sum(b.total for b in raw_bars)
+    raw_refs_avail = bool(item.get("refs_data_available"))
+    bars = raw_bars if identity_confirmed else []
+
+    ref_cat = details.get("reference_category") or (
+        {
+            "article": "JOURNAL_ARTICLE",
+            "book": "BOOK",
+            "chapter": "BOOK_CHAPTER",
+            "thesis": "THESIS",
+            "standard": "STANDARD",
+            "web": "WEBSITE",
+            "dataset": "DATASET",
+        }.get(item.get("reference_type") or "", "OTHER")
+    )
+    if verdict == NOT_APPLICABLE or ref_cat in (
+        "DATASET", "BOOK", "BOOK_CHAPTER", "THESIS", "STANDARD",
+        "WEBSITE", "ORGANIZATION_REPORT", "SOFTWARE", "PATENT",
+    ):
+        ret_app = "NOT_APPLICABLE"
+    elif ref_cat == "OTHER":
+        ret_app = "UNCERTAIN"
+    else:
+        ret_app = "APPLICABLE"
+
+    if ret_app != "APPLICABLE" or not identity_confirmed:
+        ret_status_label = "DATA_UNAVAILABLE" if (details.get("degraded") and paper_id is None) else "NOT_CHECKED"
+    elif verdict == RETRACTED:
+        ret_status_label = "RETRACTED"
+    elif verdict == CONCERN:
+        ret_status_label = "EXPRESSION_OF_CONCERN"
+    else:
+        ret_status_label = "NO_RETRACTION_FOUND"
 
     return ReportItemView(
         seq=item["item_seq"],
@@ -517,30 +855,71 @@ def _build_item(item: dict, notices: dict, listings: dict,
         label=look.label,
         icon=look.icon,
         css_key=verdict.lower(),
-        raw_reference=item.get("raw_reference") or "",
+        raw_reference=raw_ref,
         paper_id=paper_id,
-        title=item.get("title"),
+        title=cand_title,
         authors=list((authors or {}).get(paper_id, [])) if paper_id else [],
         doi=effective_doi,
-        pub_year=item.get("pub_year"),
+        pub_year=cand_year,
         venue_name=item.get("venue_name"),
         venue_publisher=item.get("venue_publisher"),
         reference_type=item.get("reference_type") or "unknown",
-        match_confidence=item.get("match_confidence"),
+        reference_category=ref_cat,
+        classification_confidence=details.get("classification_confidence"),
+        retraction_applicability=ret_app,
+        retraction_status_label=ret_status_label,
+        non_article_verification=details.get("non_article_verification"),
+        match_confidence=conf,
         match_method=item.get("match_method") or "none",
         risk_score=float(item.get("risk_score") or 0),
-        sources=_source_rows(details, effective_doi),
+        sources=confirmed_rows,
+        candidate_sources=candidate_rows,
+        has_unconfirmed_retraction_candidate=has_unconfirmed_retraction,
+        is_identity_confirmed=identity_confirmed,
+        identity_status=identity_status,
+        successful_sources=successful_sources,
+        failed_sources=failed_sources,
+        submitted_doi=submitted_doi,
+        submitted_arxiv=submitted_arxiv,
+        submitted_pmid=submitted_pmid,
+        submitted_pmcid=submitted_pmcid,
+        has_any_identifier=has_any_identifier,
+        is_preprint_to_journal=is_preprint_to_journal,
+        candidate_doi=matched_doi,
+        submitted_year=sub_year,
+        title_similarity_pct=title_sim_pct,
+        year_match=year_match,
+        is_doi_mismatch=is_doi_mismatch,
         disagreement=bool(details.get("disagreement")),
         degraded=bool(details.get("degraded")),
         notes=list(details.get("notes") or []),
-        notices=notices.get(paper_id, []) if paper_id else [],
-        listings=listings.get(paper_id, []) if paper_id else [],
+        notices=notices.get(paper_id, []) if (paper_id and identity_confirmed) else [],
+        listings=listings.get(paper_id, []) if (paper_id and identity_confirmed) else [],
+        journal_indexing=_build_journal_indexing(
+            item.get("venue_name"),
+            listings.get(paper_id, []) if (paper_id and identity_confirmed) else [],
+            (venue_meta or {}).get(paper_id) if paper_id else None,
+            identity_confirmed=identity_confirmed,
+            pub_year=cand_year,
+            paper_doi=effective_doi,
+            source_labels=[s.label for s in confirmed_rows],
+            snapshot_loaded=snapshot_loaded,
+        ),
         depth_bars=bars,
-        chain_retracted_total=sum(b.retracted for b in bars),
-        chain_nodes_total=sum(b.total for b in bars),
-        refs_data_available=bool(item.get("refs_data_available")),
+        chain_retracted_total=sum(b.retracted for b in bars) if identity_confirmed else 0,
+        chain_nodes_total=raw_chain_nodes if identity_confirmed else 0,
+        refs_data_available=raw_refs_avail if identity_confirmed else False,
+        candidate_refs_data_available=raw_refs_avail if not identity_confirmed else False,
+        candidate_chain_nodes_total=raw_chain_nodes if not identity_confirmed else 0,
         attempted=_attempted(details, item),
-        diagnostic_reason=_diagnostic_reason(item, details, effective_doi),
+        diagnostic_reason=_diagnostic_reason(
+            item,
+            details,
+            effective_doi,
+            is_doi_mismatch=is_doi_mismatch,
+            has_unconfirmed_retraction=has_unconfirmed_retraction,
+            title_sim_pct=title_sim_pct,
+        ),
         checked_at=details.get("checked_at"),
         sources_consulted_count=int(details.get("sources_consulted") or len(details.get("sources") or {})),
     )
@@ -576,6 +955,15 @@ def load_report(conn, public_id: str,
     notices = repo.retraction_notices_for_papers(conn, paper_ids)
     listings = repo.venue_listings_for_papers(conn, paper_ids)
     try:
+        venue_meta = repo.venue_metadata_for_papers(conn, paper_ids)
+    except Exception:
+        venue_meta = {}
+    try:
+        from app.services.venue_service import has_ugc_care_snapshot
+        snapshot_loaded = has_ugc_care_snapshot(conn)
+    except Exception:
+        snapshot_loaded = False
+    try:
         authors = paper_repo.authors_for_papers(conn, paper_ids)
     except Exception:
         authors = {}
@@ -591,6 +979,34 @@ def load_report(conn, public_id: str,
         pass
 
     asof = report.get("rw_data_asof")
+
+    built_items = [_build_item(i, notices, listings, authors, venue_meta, snapshot_loaded) for i in raw_items]
+    rec_raw: dict = {}
+    if raw_items:
+        rec_raw = _parse_details(raw_items[0].get("details_json")).get("_reconciliation") or {}
+
+    persisted_n = len(built_items)
+    total_det = int(rec_raw.get("total_detected") or persisted_n)
+    succ_parsed = int(rec_raw.get("successfully_parsed") or persisted_n)
+    rej_count = int(rec_raw.get("rejected_count") or max(0, total_det - succ_parsed))
+    dup_removed = int(rec_raw.get("duplicates_removed") or max(0, succ_parsed - persisted_n))
+
+    reconciliation = ReconciliationView(
+        total_detected=total_det,
+        successfully_parsed=succ_parsed,
+        rejected_count=rej_count,
+        duplicates_removed=dup_removed,
+        persisted_unique=persisted_n,
+        submitted_for_verification=int(rec_raw.get("submitted_for_verification") or persisted_n),
+        verified_count=sum(1 for it in built_items if it.is_identity_confirmed),
+        unresolved_count=sum(1 for it in built_items if it.verdict == UNVERIFIABLE),
+        retraction_findings_count=sum(1 for it in built_items if it.verdict in (RETRACTED, CONCERN)),
+        not_applicable_count=sum(1 for it in built_items if it.verdict == NOT_APPLICABLE),
+        merged_doi_lines=int(rec_raw.get("merged_doi_lines") or 0),
+        split_strategy=str(rec_raw.get("split_strategy") or "persisted"),
+        rejected_entries=list(rec_raw.get("rejected_entries") or []),
+        duplicate_entries=list(rec_raw.get("duplicate_entries") or []),
+    )
 
     return ReportView(
         report_id=report_id,
@@ -614,13 +1030,14 @@ def load_report(conn, public_id: str,
             UNVERIFIABLE: int(summary.get("n_unverifiable") or 0),
             NOT_APPLICABLE: int(summary.get("n_not_applicable") or 0),
         },
-        items=[_build_item(i, notices, listings, authors) for i in raw_items],
+        items=built_items,
         data_asof=asof,
         data_age_days=mirror_age_days(asof),
         distinct_papers=repo.count_distinct_papers_examined(conn, report_id),
         submitted_at=report.get("submitted_at"),
         source_kind=report.get("source_kind"),
         document_title=doc_title,
+        reconciliation=reconciliation,
     )
 
 

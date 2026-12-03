@@ -264,6 +264,61 @@ def ingest():
                            freshness=freshness)
 
 
+@admin.route("/ingest/venue-list", methods=["POST"])
+def ingest_venue_list():
+    """Administrator-controlled CSV/JSON import for UGC-CARE or institutional lists."""
+    from flask import flash, redirect, request, url_for
+    from app.services.venue_service import import_venue_list_text
+
+    list_name = (request.form.get("list_name") or "UGC_CARE").strip().upper()
+    source_name = (request.form.get("source_name") or "Administrator Snapshot").strip()
+    source_pub_date = (request.form.get("source_pub_date") or "").strip() or None
+    uploaded = request.files.get("venue_file")
+
+    if uploaded is None or not uploaded.filename:
+        flash("Please select a CSV or JSON file to import.", "error")
+        return redirect(url_for("admin.ingest"))
+
+    ext = uploaded.filename.rsplit(".", 1)[-1].lower() if "." in uploaded.filename else ""
+    if ext not in ("csv", "json"):
+        flash("Only .csv or .json files are supported for journal list import.", "error")
+        return redirect(url_for("admin.ingest"))
+
+    try:
+        content = uploaded.read().decode("utf-8-sig")
+    except Exception:
+        flash("Could not decode uploaded file as UTF-8.", "error")
+        return redirect(url_for("admin.ingest"))
+
+    conn = _connect_or_503()
+    try:
+        summary = import_venue_list_text(
+            conn,
+            content,
+            fmt=ext,
+            list_name=list_name,
+            source_name=source_name,
+            source_pub_date=source_pub_date,
+            allow_outdated=True,
+        )
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        flash(f"Import failed: {exc}", "error")
+        return redirect(url_for("admin.ingest"))
+    finally:
+        conn.close()
+
+    msg = (
+        f"Imported {summary.inserted} {summary.list_name} record(s) from {summary.source_name} "
+        f"(duplicates skipped: {summary.duplicates_skipped}, invalid skipped: {summary.invalid_skipped})."
+    )
+    if summary.outdated_warning:
+        msg += f" Note: {summary.outdated_warning}"
+    flash(msg, "info")
+    return redirect(url_for("admin.ingest"))
+
+
 # ---------------------------------------------------------------------------
 # Accounts
 # ---------------------------------------------------------------------------

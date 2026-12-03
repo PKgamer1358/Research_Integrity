@@ -146,3 +146,71 @@ def test_api_key_header_injection():
     session = FakeSession(lambda u, p: FakeResponse(200, {}))
     client = SemanticScholarClient(api_key="secret_test_key", session=session)
     assert session.headers.get("x-api-key") == "secret_test_key"
+
+
+def test_env_var_fallback_and_unauthenticated_mode(monkeypatch):
+    monkeypatch.delenv("S2_API_KEY", raising=False)
+    monkeypatch.delenv("SEMANTIC_SCHOLAR_API_KEY", raising=False)
+    s_none = FakeSession(lambda u, p: FakeResponse(200, {}))
+    c_none = SemanticScholarClient(session=s_none)
+    assert "x-api-key" not in s_none.headers
+    assert c_none._api_key is None
+
+    monkeypatch.setenv("S2_API_KEY", "from_s2_env")
+    s_env = FakeSession(lambda u, p: FakeResponse(200, {}))
+    SemanticScholarClient(session=s_env)
+    assert s_env.headers.get("x-api-key") == "from_s2_env"
+
+
+def test_429_respects_retry_after_and_recovers():
+    calls = {"n": 0}
+    sleeps = []
+
+    class Resp429(FakeResponse):
+        def __init__(self):
+            super().__init__(429, {"message": "Too Many Requests"})
+            self.headers = {"Retry-After": "2"}
+
+    def handler(url, params):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return Resp429()
+        return FakeResponse(200, {"paperId": "ok123", "title": "Recovered Paper", "externalIds": {"DOI": "10.1000/ok"}})
+
+    client = SemanticScholarClient(session=FakeSession(handler))
+    client._http._sleep = lambda d: sleeps.append(d)
+    paper = client.get_paper_by_doi("10.1000/ok")
+    assert paper is not None
+    assert paper.paper_id == "ok123"
+    assert sleeps and sleeps[0] >= 2.0
+
+
+def test_timeout_raises_upstream_unavailable():
+    import requests
+    from app.clients.base import UpstreamUnavailable
+
+    def timeout_handler(url, params):
+        raise requests.exceptions.Timeout("timed out")
+
+    client = SemanticScholarClient(session=FakeSession(timeout_handler))
+    with pytest.raises(UpstreamUnavailable):
+        client.get_paper_by_doi("10.1000/timeout")
+
+
+def test_s2_metadata_alone_never_produces_clean_verdict():
+    from app.integrity.scoring import UNVERIFIABLE
+    from app.integrity.waterfall import RetractionWaterfall
+    from app.services.report_service import _partition_source_rows
+
+    class S2OnlyClient:
+        def get_paper_by_doi(self, doi):
+            from app.clients.semantic_scholar import SemanticScholarPaper
+            return SemanticScholarPaper(paper_id="s2_only", doi=doi, title="Normal Paper", publication_year=2022)
+
+    wf = RetractionWaterfall(semantic_scholar_client=S2OnlyClient())
+    res = wf.check("10.1000/s2only")
+    assert res.verdict == UNVERIFIABLE
+
+    rows, _, _ = _partition_source_rows(res.to_details_json(), "10.1000/s2only", identity_confirmed=True)
+    by_label = {r.label: r.state for r in rows}
+    assert by_label["Semantic Scholar"] == "indexed (no retraction flag)"

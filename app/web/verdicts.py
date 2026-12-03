@@ -108,7 +108,7 @@ VERDICTS: dict[str, VerdictPresentation] = {
         key=NOT_APPLICABLE,
         label="Not applicable",
         icon="—",            # —
-        headline="Not a retractable work",
+        headline="Retraction check: Not applicable",
         description=(
             "Books, standards, datasets and web pages are not retracted in the "
             "way journal articles are, so they are not scored on that axis."

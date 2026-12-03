@@ -27,9 +27,10 @@ book whether or not we ever resolve it to a paper. That is why
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
+from app.extraction.classifier import ClassificationResult, classify_reference
 from app.extraction.sections import SectionResult, locate_references_section
 
 
@@ -64,9 +65,12 @@ class ExtractedReference:
     seq: int
     text: str
     ref_type: RefType
+    classification: ClassificationResult | None = None
 
     @property
     def is_retractable(self) -> bool:
+        if self.classification is not None:
+            return self.classification.is_retractable
         return self.ref_type not in NON_RETRACTABLE
 
 
@@ -87,6 +91,9 @@ class ExtractionResult:
     tail_chars_dropped: int = 0
     tail_heading: str | None = None
     looks_like_document: bool = False
+    total_detected: int = 0
+    rejected_entries: list[dict[str, str]] = field(default_factory=list)
+    merged_doi_lines: int = 0
 
     @property
     def count(self) -> int:
@@ -277,34 +284,203 @@ _BRACKET_MARKER_RE = re.compile(r"^\s*\[\s*(\d{1,3})\s*\]\s*", re.MULTILINE)
 # "1. ", "12) " — requires the number to start a line and be followed by a
 # space, so "2020. Smith" mid-reference is not mistaken for a marker.
 _NUMBER_MARKER_RE = re.compile(r"^\s*(\d{1,3})[.)]\s+", re.MULTILINE)
+_REF_HEADING_LINE_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:\*{1,2}|_{1,2})?\s*(?:reference|ref\.?|citation)\s*#?\d+\s*(?:\*{1,2}|_{1,2})?(?:\s*[:.\-—]+\s*(?P<rest>.*)|\s+(?P<rest_sp>\S.*)|\s*)$",
+    re.IGNORECASE,
+)
+_BRACKET_LINE_RE = re.compile(r"^\s*\[\s*(\d{1,3})\s*\]\s*(?P<rest>.*)$")
+_PLAIN_NUM_LINE_RE = re.compile(r"^\s*(\d{1,3})[.)]\s+(?P<rest>.*)$")
+_GROUP_OR_SECTION_HEADER_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:\*{1,2}|_{1,2})?\s*"
+    r"(?:group\s+[a-z0-9]{1,3}|part\s+[a-z0-9ivx]{1,4}|section\s+\d{1,2}|"
+    r"(?:additional\s+|other\s+)?references?|bibliography|works\s+cited|literature\s+cited)"
+    r"\s*(?:\*{1,2}|_{1,2})?\s*[:.\-—]*\s*$",
+    re.IGNORECASE,
+)
 _BLANK_LINE_RE = re.compile(r"\n\s*\n")
+_LABEL_ONLY_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:\*{1,2}|_{1,2})?\s*(?:reference|ref\.?|citation)\s*#?\d+\s*(?:\*{1,2}|_{1,2})?\s*[:.\-—]*\s*$",
+    re.IGNORECASE,
+)
+_LEADING_LABEL_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:\*{1,2}|_{1,2})?\s*(?:reference|ref\.?|citation)\s*#?\d+\s*(?:\*{1,2}|_{1,2})?\s*[:.\-—]+\s*",
+    re.IGNORECASE,
+)
+_BARE_DOI_LINE_RE = re.compile(
+    r"^\s*(?:doi\s*[:=]\s*|https?://(?:dx\.)?doi\.org/)?10\.\d{4,9}/[^\s,;\"'<>]+\s*\.?\s*$",
+    re.IGNORECASE,
+)
+_BARE_URL_LINE_RE = re.compile(r"^\s*https?://\S+\s*$", re.IGNORECASE)
+
+
+_INLINE_BOILERPLATE_RE = re.compile(
+    r"\s*(?:Authorized\s+licensed\s+use\s+limited\s+to:.*?(?:Restrictions\s+apply\.?|$)"
+    r"|Downloaded\s+(?:on|from)\s+.*?(?:IEEE\s+Xplore|ACM\s+Digital\s+Library|ScienceDirect|SpringerLink).*?(?:Restrictions\s+apply\.?|UTC|$)"
+    r"|Personal\s+use\s+is\s+permitted,\s+but\s+republication/redistribution\s+requires\s+IEEE\s+permission\.?"
+    r"|[A-Z][A-Z\s\-']{1,30}\s+et\s+al\.:\s+[A-Z0-9\s:,\-']+\s+\d{1,4}\s*$)",
+    re.IGNORECASE,
+)
+
+
+def _strip_inline_boilerplate(text: str) -> str:
+    """Remove publisher download/licensing notices and running headers from a reference."""
+    cleaned = _INLINE_BOILERPLATE_RE.sub(" ", text or "")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _postprocess_plain_entries_with_stats(entries: list[str]) -> tuple[list[str], int]:
+    """Drop standalone 'Reference N' label lines, clean boilerplate, and merge bare DOI lines."""
+    from app.matching.doi import first_doi
+
+    merged: list[str] = []
+    merged_doi_lines = 0
+    for raw_entry in entries:
+        stripped = _strip_inline_boilerplate((raw_entry or "").strip())
+        if not stripped:
+            continue
+        if _LABEL_ONLY_RE.match(stripped):
+            continue
+        stripped = _LEADING_LABEL_RE.sub("", stripped).strip()
+        if not stripped:
+            continue
+        # Split accidentally merged adjacent bracketed or numbered references
+        parts = re.split(
+            r"(?<=\.)\s+(?=\[\d{1,3}\]\s+[A-Z])|(?<=\S)\s+(?=\[\d{1,3}\]\s+[A-Z][a-z])",
+            stripped,
+        )
+        for part in parts:
+            part = part.strip()
+            if not part:
+                continue
+            if _BARE_DOI_LINE_RE.match(part) and merged and first_doi(merged[-1]) is None:
+                merged[-1] = f"{merged[-1]} {part}"
+                merged_doi_lines += 1
+            else:
+                merged.append(part)
+    return merged, merged_doi_lines
+
+
+def _postprocess_plain_entries(entries: list[str]) -> list[str]:
+    merged, _ = _postprocess_plain_entries_with_stats(entries)
+    return merged
+
+
+def _split_mixed_plain(text: str) -> tuple[list[str], str, int]:
+    """Split plain text supporting mixed numbering styles, headings, and unmarked entries."""
+    entries: list[str] = []
+    current_lines: list[str] = []
+    in_marked_entry = False
+    saw_blank_in_current = False
+    styles_seen: set[str] = set()
+
+    def flush() -> None:
+        nonlocal current_lines, in_marked_entry, saw_blank_in_current
+        if current_lines:
+            entries.append("\n".join(current_lines))
+        current_lines = []
+        in_marked_entry = False
+        saw_blank_in_current = False
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            if current_lines:
+                if not in_marked_entry:
+                    flush()
+                else:
+                    saw_blank_in_current = True
+            continue
+
+        if _GROUP_OR_SECTION_HEADER_RE.match(line):
+            flush()
+            continue
+
+        m_ref = _REF_HEADING_LINE_RE.match(raw_line)
+        m_brk = _BRACKET_LINE_RE.match(raw_line)
+        m_num = _PLAIN_NUM_LINE_RE.match(raw_line)
+
+        if m_ref or m_brk or m_num:
+            flush()
+            if m_ref:
+                styles_seen.add("reference_headings")
+                rest = (m_ref.group("rest") or m_ref.group("rest_sp") or "").strip()
+            elif m_brk:
+                styles_seen.add("numbered_brackets")
+                rest = (m_brk.group("rest") or "").strip()
+            else:
+                styles_seen.add("numbered_plain")
+                rest = (m_num.group("rest") or "").strip()
+            if rest:
+                current_lines = [rest]
+            in_marked_entry = True
+            saw_blank_in_current = False
+            continue
+
+        if _BARE_DOI_LINE_RE.match(line):
+            if current_lines:
+                current_lines.append(line)
+                saw_blank_in_current = False
+            elif entries:
+                # Let _postprocess_plain_entries_with_stats merge & count merged_doi_lines
+                entries.append(line)
+            continue
+
+        if in_marked_entry and saw_blank_in_current and current_lines and not _BARE_URL_LINE_RE.match(line):
+            flush()
+            styles_seen.add("unmarked")
+            current_lines = [line]
+            in_marked_entry = False
+            saw_blank_in_current = False
+            continue
+
+        if not current_lines and not in_marked_entry:
+            styles_seen.add("unmarked")
+        current_lines.append(line)
+        saw_blank_in_current = False
+
+    flush()
+    merged, doi_lines = _postprocess_plain_entries_with_stats(entries)
+
+    marked_styles = styles_seen - {"unmarked"}
+    if len(styles_seen) > 1 or (len(marked_styles) == 1 and "unmarked" in styles_seen):
+        strategy = "mixed_format"
+    elif len(marked_styles) == 1:
+        strategy = next(iter(marked_styles))
+    else:
+        strategy = "blank_line_separated" if _BLANK_LINE_RE.search(text) else "one_per_line"
+
+    return merged, strategy, doi_lines
+
+
+def _split_plain_with_stats(text: str) -> tuple[list[str], str, int]:
+    """Split plain text into reference strings. Returns (entries, strategy, merged_doi_lines)."""
+    ref_heading_count = sum(1 for ln in text.splitlines() if _REF_HEADING_LINE_RE.match(ln))
+    bracket_count = len(_BRACKET_MARKER_RE.findall(text))
+    number_count = len(_NUMBER_MARKER_RE.findall(text))
+    explicit_total = ref_heading_count + bracket_count + number_count
+
+    if explicit_total >= 2 or ref_heading_count >= 1:
+        return _split_mixed_plain(text)
+
+    if _BLANK_LINE_RE.search(text):
+        cleaned_blocks = [
+            b for b in _BLANK_LINE_RE.split(text)
+            if b.strip() and not _GROUP_OR_SECTION_HEADER_RE.match(b.strip())
+        ]
+        merged, doi_lines = _postprocess_plain_entries_with_stats(cleaned_blocks)
+        return merged, "blank_line_separated", doi_lines
+
+    cleaned_lines = [
+        ln for ln in text.splitlines()
+        if ln.strip() and not _GROUP_OR_SECTION_HEADER_RE.match(ln.strip())
+    ]
+    merged, doi_lines = _postprocess_plain_entries_with_stats(cleaned_lines)
+    return merged, "one_per_line", doi_lines
 
 
 def _split_plain(text: str) -> tuple[list[str], str]:
-    """Split plain text into reference strings. Returns (entries, strategy).
-
-    Strategies are tried most-specific first. An explicit numbered marker is
-    strong evidence and survives multi-line entries; blank-line separation is
-    the next most reliable; one-per-line is the fallback and the only one that
-    cannot handle a reference spanning lines.
-    """
-    bracket_markers = _BRACKET_MARKER_RE.findall(text)
-    if len(bracket_markers) >= 2:
-        chunks = _BRACKET_MARKER_RE.split(text)
-        # split() interleaves [pre, num, body, num, body, ...]
-        entries = [chunks[i + 1] for i in range(1, len(chunks) - 1, 2)]
-        return entries, "numbered_brackets"
-
-    number_markers = _NUMBER_MARKER_RE.findall(text)
-    if len(number_markers) >= 2:
-        chunks = _NUMBER_MARKER_RE.split(text)
-        entries = [chunks[i + 1] for i in range(1, len(chunks) - 1, 2)]
-        return entries, "numbered_plain"
-
-    if _BLANK_LINE_RE.search(text):
-        return _BLANK_LINE_RE.split(text), "blank_line_separated"
-
-    return text.splitlines(), "one_per_line"
+    entries, strategy, _ = _split_plain_with_stats(text)
+    return entries, strategy
 
 
 # ---------------------------------------------------------------------------
@@ -336,22 +512,12 @@ _TYPE_PATTERNS: list[tuple[RefType, re.Pattern]] = [
 
 
 def detect_type(text: str) -> RefType:
-    """Classify one reference string.
-
-    A DOI is checked FIRST and wins outright: a reference carrying a DOI is
-    almost always a journal article or conference paper, and the heuristics
-    below produce false positives on real article references — "Elsevier" in a
-    publisher field would otherwise make a perfectly ordinary paper a book.
-    """
-    from app.matching.doi import extract_dois
-
-    if extract_dois(text):
-        return RefType.ARTICLE
-
-    for ref_type, pattern in _TYPE_PATTERNS:
-        if pattern.search(text):
-            return ref_type
-    return RefType.ARTICLE
+    """Classify one reference string using the Reference Type Classification Engine."""
+    cls = classify_reference(text)
+    try:
+        return RefType(cls.db_ref_type)
+    except ValueError:
+        return RefType.UNKNOWN
 
 
 # ---------------------------------------------------------------------------
@@ -387,6 +553,7 @@ def extract(raw: str, *, max_references: int = MAX_REFERENCES) -> ExtractionResu
         section = locate_references_section(text)
         text = section.text
 
+    merged_doi_lines = 0
     if source_format == "bibtex":
         typed = _split_bibtex(text)
         strategy = "bibtex_entries"
@@ -394,24 +561,33 @@ def extract(raw: str, *, max_references: int = MAX_REFERENCES) -> ExtractionResu
         typed = _split_ris(text)
         strategy = "ris_records"
     else:
-        entries, strategy = _split_plain(text)
+        entries, strategy, merged_doi_lines = _split_plain_with_stats(text)
         typed = [(e, RefType.UNKNOWN) for e in entries]
 
     references: list[ExtractedReference] = []
+    rejected_entries: list[dict[str, str]] = []
     seq = 0
     for entry, declared in typed:
         cleaned = _clean_entry(entry)
+        if not cleaned:
+            continue
         if len(cleaned) < MIN_REFERENCE_CHARS:
+            rejected_entries.append({
+                "text": cleaned,
+                "reason": f"too_short (< {MIN_REFERENCE_CHARS} chars)",
+            })
             continue
         if len(references) >= max_references:
-            break
+            rejected_entries.append({
+                "text": cleaned[:160],
+                "reason": f"exceeded_max_references ({max_references})",
+            })
+            continue
         seq += 1
-        # A format that declares its own type is trusted over the heuristics;
-        # BibTeX @book is authoritative in a way "contains the word Springer"
-        # is not.
+        cls_res = classify_reference(cleaned)
         ref_type = (declared if declared is not RefType.UNKNOWN
-                    else detect_type(cleaned))
-        references.append(ExtractedReference(seq, cleaned, ref_type))
+                    else RefType(cls_res.db_ref_type))
+        references.append(ExtractedReference(seq, cleaned, ref_type, classification=cls_res))
 
     usable_total = sum(
         1 for entry, _ in typed if len(_clean_entry(entry)) >= MIN_REFERENCE_CHARS
@@ -427,4 +603,7 @@ def extract(raw: str, *, max_references: int = MAX_REFERENCES) -> ExtractionResu
         tail_chars_dropped=section.tail_chars_dropped,
         tail_heading=section.tail_heading,
         looks_like_document=section.looks_like_document,
+        total_detected=len(references) + len(rejected_entries),
+        rejected_entries=rejected_entries,
+        merged_doi_lines=merged_doi_lines,
     )

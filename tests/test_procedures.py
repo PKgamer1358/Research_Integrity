@@ -234,7 +234,18 @@ class TestVerdictAssignment:
             conn, reg,
             paper_id=make_paper(conn, reg, venue_id=venue_id), confidence=0.95,
         )
-        assert verdict == "VENUE_FLAG"
+        assert verdict == "CLEAN"
+
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE venue_listing SET status = 'DELISTED' "
+                "WHERE venue_id = %s AND list_name = 'UGC_CARE'", (venue_id,)
+            )
+        verdict_delisted = self._single_ref_verdict(
+            conn, reg,
+            paper_id=make_paper(conn, reg, venue_id=venue_id), confidence=0.95,
+        )
+        assert verdict_delisted == "VENUE_FLAG"
 
     def test_clean_paper_citing_a_retracted_one_is_chain_risk(self, committed_db):
         conn, reg = committed_db

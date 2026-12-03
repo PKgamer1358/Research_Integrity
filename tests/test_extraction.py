@@ -304,3 +304,47 @@ class TestIsRetractable:
         from app.extraction.references import ExtractedReference
 
         assert ExtractedReference(1, "x", ref_type).is_retractable is True
+
+
+class TestMultilineLabelAndDoiMerging:
+    def test_merges_bare_doi_line_and_drops_reference_label_headers(self):
+        sample = (
+            "**Reference 4**\n"
+            "Jinek M, Chylinski K, Fonfara I, Hauer M, Doudna JA, Charpentier E. "
+            "A programmable dual-RNA-guided DNA endonuclease in adaptive bacterial immunity. "
+            "Science. 2012;337(6096):816–821.\n"
+            "DOI: 10.1126/science.1225829\n"
+            "**Reference 5**\n"
+            "Cong L, Ran FA, Cox D, et al. Multiplex genome engineering using CRISPR/Cas systems. "
+            "Science. 2013;339(6121):819–823.\n"
+            "DOI: 10.1126/science.1231143\n"
+            "**Reference 6**\n"
+            "Mali P, Yang L, Esvelt KM, et al. RNA-Guided Human Genome Engineering via Cas9. "
+            "Science. 2013;339(6121):823–826.\n"
+            "DOI: 10.1126/science.1232033"
+        )
+        res = extract(sample)
+        assert res.count == 3
+        assert "10.1126/science.1225829" in res.references[0].text
+        assert "10.1126/science.1231143" in res.references[1].text
+        assert "10.1126/science.1232033" in res.references[2].text
+        assert all("Reference 4" not in r.text for r in res.references)
+
+    def test_bare_doi_list_does_not_merge_into_each_other(self):
+        res = extract("DOI: 10.1126/science.1225829\nDOI: 10.1126/science.1231143")
+        assert res.count == 2
+
+    def test_strips_ieee_xplore_boilerplate_and_splits_merged_adjacent_ref(self):
+        raw = (
+            "[1] J. A. Fredricks, P. C. Blumenfeld, and A. H. Paris, "
+            '"School engagement: Potential of the concept, state of the evidence," '
+            "Rev. Educ. Res., vol. 74, no. 1, pp. 59–109, 2004. "
+            "Authorized licensed use limited to: R V College of Engineering. "
+            "Downloaded on October 13,2026 at 05:47:54 UTC from IEEE Xplore. Restrictions apply.\n"
+            "[2] K. He, X. Zhang, S. Ren, and J. Sun, Deep Residual Learning, CVPR, 2016."
+        )
+        res = extract(raw)
+        assert res.count == 2
+        assert "Authorized licensed" not in res.references[0].text
+        assert "2004" in res.references[0].text
+        assert "2026" not in res.references[0].text

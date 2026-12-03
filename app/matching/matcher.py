@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from rapidfuzz import fuzz
 
 from app.integrity.scoring import MATCH_CONFIDENCE_THRESHOLD
-from app.matching.doi import first_doi, normalise_doi
+from app.matching.doi import arxiv_to_doi, first_arxiv, first_doi, normalise_doi
 
 logger = logging.getLogger(__name__)
 
@@ -258,12 +258,31 @@ def author_region(text: str, *, max_chars: int = 140) -> str:
     return window[:boundary]
 
 
+_PUBLISHER_BOILERPLATE_RE = re.compile(
+    r"\s*(?:Authorized\s+licensed\s+use\s+limited\s+to:.*?(?:Restrictions\s+apply\.?|$)"
+    r"|Downloaded\s+(?:on|from)\s+.*?(?:IEEE\s+Xplore|ACM\s+Digital\s+Library|ScienceDirect|SpringerLink).*?(?:Restrictions\s+apply\.?|UTC|$)"
+    r"|[A-Z][A-Z\s\-']{1,30}\s+et\s+al\.:\s+[A-Z0-9\s:,\-']+\s+\d{1,4}\s*$)",
+    re.IGNORECASE,
+)
+
+
+def _clean_reference_for_matching(text: str) -> str:
+    """Strip publisher boilerplate and repair PDF-glued author initials/et al."""
+    if not text:
+        return ""
+    cleaned = _PUBLISHER_BOILERPLATE_RE.sub(" ", text).strip()
+    cleaned = re.sub(r"([A-Za-z])etal\b\.?", r"\1 et al.", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\b([A-Z])\.([A-Z][a-z]+)", r"\1. \2", cleaned)
+    return cleaned
+
+
 def extract_year(text: str) -> int | None:
     """Publication year from a reference string.
 
     Tolerant of parenthesised years, end-of-citation years, and filters out page
-    ranges (e.g. 'pp. 1929-1958').
+    ranges (e.g. 'pp. 1929-1958') and publisher download timestamps.
     """
+    text = _clean_reference_for_matching(text)
     if not text:
         return None
 
@@ -330,7 +349,7 @@ def extract_surnames(text: str, *, head_chars: int = 140) -> set[str]:
     words outnumber the real names and the overlap term goes to noise.
     """
     head = fold_accents(
-        fold_punctuation(author_region(text or "", max_chars=head_chars))
+        fold_punctuation(author_region(_clean_reference_for_matching(text or ""), max_chars=head_chars))
     )
     found = {
         normalise_name(m) for m in _SURNAME_RE.findall(head)
@@ -357,24 +376,73 @@ def normalise_for_compare(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", folded).split())
 
 
+def _compare_full_titles(sub_norm: str, cand_norm: str) -> float:
+    """Compare two full title strings, penalising missing distinctive terms.
+
+    Also recovers PDF-kerned concatenated words (e.g. 'Adiffusion-based...')
+    when both titles have nearly identical character lengths (>= 0.85 ratio),
+    so short generic phrases ('Learner Assessment') can never benefit.
+    """
+    sub_tokens = sub_norm.split()
+    cand_tokens = cand_norm.split()
+    if not sub_tokens or not cand_tokens:
+        return 0.0
+    base = fuzz.token_sort_ratio(sub_norm, cand_norm) / 100.0
+    len_ratio = min(len(sub_tokens), len(cand_tokens)) / max(len(sub_tokens), len(cand_tokens))
+    if len_ratio < 0.70:
+        base *= len_ratio / 0.70
+
+    sub_ns = sub_norm.replace(" ", "")
+    cand_ns = cand_norm.replace(" ", "")
+    if sub_ns and cand_ns:
+        char_ratio = min(len(sub_ns), len(cand_ns)) / max(len(sub_ns), len(cand_ns))
+        if char_ratio >= 0.85:
+            spaceless = fuzz.ratio(sub_ns, cand_ns) / 100.0
+            base = max(base, spaceless)
+
+    return round(min(1.0, base), 4)
+
+
 def title_similarity(reference_text: str, candidate_title: str) -> float:
-    """0.0-1.0 similarity, via rapidfuzz token_set_ratio.
+    """0.0-1.0 title similarity using complete normalized titles when available.
 
-    token_set_ratio rather than a plain character ratio because it is
-    insensitive to word order and to extra surrounding text. That matters
-    doubly here: the reference string contains the title PLUS authors, venue
-    and year, so a straight comparison against a bare title is dominated by
-    the parts that are not the title.
-
-    Both sides are normalised first — see normalise_for_compare.
+    When the reference contains a quoted title (or is itself a bare title),
+    compares complete titles using token_sort_ratio + sequence ratio and
+    penalizes short substrings / missing distinctive terms so a 2-word phrase
+    like "Learner Assessment" never scores 1.0 against a 10-word title.
+    For unquoted full citations, uses token_set_ratio while capping short
+    generic candidate titles (<= 3 tokens) inside long references.
     """
     if not reference_text or not candidate_title:
         return 0.0
-    reference = normalise_for_compare(reference_text)
     candidate = normalise_for_compare(candidate_title)
-    if not reference or not candidate:
+    if not candidate:
         return 0.0
-    return fuzz.token_set_ratio(reference, candidate) / 100.0
+
+    quoted = extract_title_from_quotes(reference_text)
+    if quoted:
+        sub_norm = normalise_for_compare(quoted)
+        if sub_norm:
+            return _compare_full_titles(sub_norm, candidate)
+
+    reference = normalise_for_compare(reference_text)
+    if not reference:
+        return 0.0
+
+    ref_tokens = reference.split()
+    cand_tokens = candidate.split()
+
+    # Bare title vs bare title (or nearly same token count) -> full comparison.
+    if len(ref_tokens) <= len(cand_tokens) + 2 and abs(len(ref_tokens) - len(cand_tokens)) <= 2:
+        return _compare_full_titles(reference, candidate)
+    if len(cand_tokens) > len(ref_tokens) + 2:
+        return _compare_full_titles(reference, candidate)
+
+    set_sim = fuzz.token_set_ratio(reference, candidate) / 100.0
+    if len(ref_tokens) >= 8 and (len(cand_tokens) <= 3 or len(candidate) < 20):
+        cap = min(0.75, 0.20 + 0.15 * len(cand_tokens))
+        return round(min(set_sim, cap), 4)
+    return set_sim
 
 
 def author_overlap(reference_surnames: set[str],
@@ -407,9 +475,12 @@ def author_overlap(reference_surnames: set[str],
     if has_et_al or (len(reference_surnames) <= 2 and intersection == reference_surnames):
         containment = len(intersection) / len(reference_surnames)
         return max(jaccard, containment)
-    if len(intersection) >= 2 and len(candidate_surnames) > len(reference_surnames):
-        containment = len(intersection) / len(reference_surnames)
-        return max(jaccard, containment)
+    if len(intersection) >= 2:
+        candidate_containment = len(intersection) / len(candidate_surnames)
+        if len(candidate_surnames) > len(reference_surnames):
+            ref_containment = len(intersection) / len(reference_surnames)
+            return max(jaccard, ref_containment, candidate_containment)
+        return max(jaccard, candidate_containment)
     return jaccard
 
 
@@ -431,6 +502,124 @@ def year_proximity(reference_year: int | None,
     return 0.0
 
 
+def extract_bibliographic_markers(text: str) -> dict[str, str | None]:
+    """Extract optional volume, issue, and page range from a reference string."""
+    cleaned = _clean_reference_for_matching(text or "")
+    vol_m = re.search(r"\bvol(?:ume)?\.?\s*(\d{1,4})\b|;\s*(\d{1,4})\s*\(", cleaned, re.IGNORECASE)
+    issue_m = re.search(r"\bno\.?\s*(\d{1,4})\b|\(\s*(\d{1,4})\s*\)", cleaned, re.IGNORECASE)
+    pages_m = re.search(r"\bpp?\.?\s*(\d{1,5})\s*[-–—]\s*(\d{1,5})\b", cleaned, re.IGNORECASE)
+    return {
+        "volume": (vol_m.group(1) or vol_m.group(2)) if vol_m else None,
+        "issue": (issue_m.group(1) or issue_m.group(2)) if issue_m else None,
+        "pages": f"{pages_m.group(1)}-{pages_m.group(2)}" if pages_m else None,
+    }
+
+
+def _venue_or_biblio_agrees(
+    reference_text: str,
+    candidate: dict,
+    *,
+    crossref_client=None,
+) -> bool:
+    """Check whether journal/venue or volume/issue/pages independently corroborate a candidate."""
+    cleaned = normalise_for_compare(_clean_reference_for_matching(reference_text))
+    venue_name = normalise_for_compare(candidate.get("venue_name") or "")
+    if venue_name and len(venue_name) >= 5:
+        # Match full venue name or abbreviated initials (e.g. "Rev. Educ. Res." -> "Review of Educational Research")
+        if venue_name in cleaned or fuzz.token_set_ratio(cleaned, venue_name) >= 85:
+            return True
+        venue_words = [w for w in venue_name.split() if w not in {"of", "the", "and", "in", "for", "on"}]
+        ref_tokens = set(cleaned.split())
+        if len(venue_words) >= 2 and all(any(w.startswith(rt) for rt in ref_tokens if len(rt) >= 3) for w in venue_words):
+            return True
+
+    # Check Crossref metadata by candidate DOI if available (volume/issue/pages)
+    doi = candidate.get("doi")
+    if doi and crossref_client is not None and hasattr(crossref_client, "get_work"):
+        try:
+            work = crossref_client.get_work(doi)
+            if work is not None:
+                work_venue = normalise_for_compare(getattr(work, "venue_name", None) or "")
+                if work_venue and fuzz.token_set_ratio(cleaned, work_venue) >= 85:
+                    return True
+        except Exception:
+            pass
+    return False
+
+
+def confirm_identity_multi_field(
+    reference_text: str,
+    candidate: dict,
+    *,
+    candidate_authors: list[str] | None = None,
+    crossref_client=None,
+) -> tuple[bool, float, dict[str, float]]:
+    """Stage 1 multi-field identity confirmation.
+
+    Keeps the 0.820 threshold for aggregate scoring, while allowing identity
+    confirmation when both title (>= 0.92) and authors (>= 0.80) strongly agree
+    AND either the publication year was simply missing or venue/biblio agrees.
+    """
+    effective_authors = candidate_authors
+    if not effective_authors and crossref_client is not None and candidate.get("doi") and hasattr(crossref_client, "get_work"):
+        try:
+            ref_title_sim = title_similarity(_clean_reference_for_matching(reference_text), candidate.get("title") or "")
+            if ref_title_sim >= 0.90:
+                work = crossref_client.get_work(candidate["doi"])
+                if work is not None and getattr(work, "author_surnames", None):
+                    effective_authors = list(work.author_surnames)
+        except Exception:
+            pass
+
+    confidence, parts = score_candidate(
+        reference_text, candidate, candidate_authors=effective_authors,
+    )
+    if confidence >= MATCH_CONFIDENCE_THRESHOLD:
+        return True, confidence, parts
+
+    cleaned = _clean_reference_for_matching(reference_text)
+    ref_year = extract_year(cleaned)
+    cand_year = candidate.get("pub_year")
+
+    if parts.get("doi_conflict") or parts.get("author_conflict") or parts.get("venue_conflict"):
+        return False, confidence, parts
+
+    if parts["title_similarity"] >= 0.92 and parts["author_overlap"] >= 0.80:
+        missing_year = ref_year is None or cand_year is None
+        is_preprint_ref = bool(
+            first_arxiv(cleaned)
+            or re.search(
+                r"\b(?:arxiv|preprint|biorxiv|medrxiv|ssrn|techrxiv)\b",
+                cleaned,
+                re.IGNORECASE,
+            )
+        )
+        cand_doi = (candidate.get("doi") or "").strip().lower()
+        is_preprint_cand = (
+            cand_doi.startswith("10.48550/arxiv.")
+            or cand_doi.startswith("10.1101/")
+            or cand_doi.startswith("10.2139/ssrn.")
+        )
+        preprint_year_gap = (
+            (is_preprint_ref or is_preprint_cand)
+            and ref_year is not None
+            and cand_year is not None
+            and abs(int(cand_year) - int(ref_year)) <= 4
+        )
+        biblio_ok = _venue_or_biblio_agrees(
+            cleaned, candidate, crossref_client=crossref_client,
+        )
+        if missing_year or preprint_year_gap or biblio_ok:
+            promoted = max(confidence, 0.900 if preprint_year_gap else 0.880)
+            enriched = dict(parts)
+            enriched["multi_field_confirmed"] = 1.0
+            if preprint_year_gap:
+                enriched["preprint_to_journal"] = 1.0
+            return True, promoted, enriched
+
+    return False, confidence, parts
+
+
 def score_candidate(
     reference_text: str,
     candidate: dict,
@@ -443,11 +632,12 @@ def score_candidate(
     reported — "title matched but the year is four years out" is actionable,
     "61% confidence" is not.
     """
-    ref_year = extract_year(reference_text)
-    ref_surnames = extract_surnames(reference_text)
-    has_et_al = "et al" in reference_text.lower() or "and others" in reference_text.lower()
+    cleaned_ref = _clean_reference_for_matching(reference_text)
+    ref_year = extract_year(cleaned_ref)
+    ref_surnames = extract_surnames(cleaned_ref)
+    has_et_al = "et al" in cleaned_ref.lower() or "and others" in cleaned_ref.lower()
 
-    title = title_similarity(reference_text, candidate.get("title") or "")
+    title = title_similarity(cleaned_ref, candidate.get("title") or "")
     authors = author_overlap(ref_surnames, candidate_authors or [], has_et_al=has_et_al)
     year = year_proximity(ref_year, candidate.get("pub_year"))
 
@@ -456,16 +646,110 @@ def score_candidate(
         + WEIGHT_AUTHORS * authors
         + WEIGHT_YEAR * year
     )
-    return round(confidence, 3), {
+    parts: dict[str, float] = {
         "title_similarity": round(title, 3),
         "author_overlap": round(authors, 3),
         "year_proximity": round(year, 3),
     }
 
+    submitted_doi = first_doi(reference_text)
+    cand_doi = normalise_doi(candidate.get("doi")) if candidate.get("doi") else None
+    if (
+        submitted_doi
+        and cand_doi
+        and submitted_doi != cand_doi
+        and not submitted_doi.startswith("10.48550/arxiv.")
+        and (title < 0.92 or authors < 0.80)
+    ):
+        parts["doi_conflict"] = 1.0
+        confidence = max(0.0, confidence - 0.20)
+
+    if candidate_authors and ref_surnames and authors == 0.0:
+        parts["author_conflict"] = 1.0
+        confidence = max(0.0, confidence - 0.10)
+
+    if (
+        (candidate.get("article_type") or "").lower() == "book-chapter"
+        and re.search(r"\b(?:transactions|journal|proceedings)\b", cleaned_ref, re.IGNORECASE)
+    ):
+        parts["venue_conflict"] = 1.0
+        confidence = max(0.0, confidence - 0.10)
+
+    return round(confidence, 3), parts
+
 
 # ---------------------------------------------------------------------------
 # The cascade
 # ---------------------------------------------------------------------------
+
+_DOI_STRIP_RE = re.compile(
+    r"(?:https?://(?:dx\.)?doi\.org/|doi:\s*)?10\.\d{4,9}/[^\s,;\"'<>]+",
+    re.IGNORECASE,
+)
+
+
+def check_doi_title_mismatch(reference_text: str, paper: dict) -> dict | None:
+    """Detect when a submitted DOI resolves to a paper with a completely different title.
+
+    Skips short stub titles (< 12 normalised chars) or bare DOI-only references
+    (< 20 normalised chars after stripping the DOI) so bare DOI lookups and
+    minimal test fixtures still resolve cleanly.
+    """
+    cand_title = paper.get("title") or ""
+    norm_cand = normalise_for_compare(cand_title)
+    if len(norm_cand) < 12:
+        return None
+
+    stripped_ref = _DOI_STRIP_RE.sub(" ", reference_text or "")
+    norm_ref = normalise_for_compare(stripped_ref)
+    if len(norm_ref) < 20:
+        return None
+
+    sim = title_similarity(stripped_ref, cand_title)
+    ref_year = extract_year(stripped_ref)
+    cand_year = paper.get("pub_year")
+    year_match = (ref_year == cand_year) if (ref_year is not None and cand_year is not None) else None
+
+    if sim < 0.45:
+        return {
+            "title_similarity": round(sim, 3),
+            "year_match": year_match,
+            "submitted_year": ref_year,
+            "candidate_year": cand_year,
+        }
+    return None
+
+
+def _doi_match_result(reference_text: str, paper: dict, stats: dict) -> MatchResult:
+    """Return DOI_EXACT unless the submitted title clearly contradicts the DOI's paper."""
+    mismatch = check_doi_title_mismatch(reference_text, paper)
+    if mismatch is not None:
+        sim = mismatch["title_similarity"]
+        year_score = 1.0 if mismatch["year_match"] else 0.0
+        confidence = round(WEIGHT_TITLE * sim + WEIGHT_YEAR * year_score, 3)
+        stats["low_confidence"] += 1
+        return MatchResult(
+            paper_id=paper["paper_id"],
+            confidence=confidence,
+            method=MatchMethod.FUZZY_TITLE,
+            candidate_title=paper.get("title"),
+            candidate_doi=paper.get("doi"),
+            score_parts={
+                "doi_mismatch": 1.0,
+                "title_similarity": sim,
+                "year_proximity": year_score,
+            },
+        )
+    stats["doi_exact"] += 1
+    return MatchResult(
+        paper_id=paper["paper_id"],
+        confidence=DOI_EXACT_CONFIDENCE,
+        method=MatchMethod.DOI_EXACT,
+        candidate_title=paper.get("title"),
+        candidate_doi=paper.get("doi"),
+        score_parts={"doi_exact": 1.0},
+    )
+
 
 class ReferenceMatcher:
     """Resolves references to papers, local-first.
@@ -651,45 +935,73 @@ class ReferenceMatcher:
             if norm in self._resolution_cache:
                 cached_paper = self._resolution_cache[norm]
                 if cached_paper:
-                    self.stats["doi_exact"] += 1
-                    return MatchResult(
-                        paper_id=cached_paper["paper_id"],
-                        confidence=DOI_EXACT_CONFIDENCE,
-                        method=MatchMethod.DOI_EXACT,
-                        candidate_title=cached_paper.get("title"),
-                        candidate_doi=cached_paper.get("doi"),
-                        score_parts={"doi_exact": 1.0},
-                    )
+                    return _doi_match_result(reference_text, cached_paper, self.stats)
 
             paper = paper_repo.find_by_doi(self._conn, doi)
             if paper:
                 self._resolution_cache[norm] = paper
-                self.stats["doi_exact"] += 1
-                return MatchResult(
-                    paper_id=paper["paper_id"],
-                    confidence=DOI_EXACT_CONFIDENCE,
-                    method=MatchMethod.DOI_EXACT,
-                    candidate_title=paper.get("title"),
-                    candidate_doi=paper.get("doi"),
-                    score_parts={"doi_exact": 1.0},
-                )
+                return _doi_match_result(reference_text, paper, self.stats)
             # If not in local DB, attempt resolution upstream via available clients
             if self._conn is not None and any((self._openalex, self._crossref, self._europe_pmc, self._pubmed, self._semantic_scholar)):
                 paper = self._resolve_and_ingest_doi(doi)
                 if paper:
-                    self.stats["doi_exact"] += 1
-                    return MatchResult(
-                        paper_id=paper["paper_id"],
-                        confidence=DOI_EXACT_CONFIDENCE,
-                        method=MatchMethod.DOI_EXACT,
-                        candidate_title=paper.get("title"),
-                        candidate_doi=paper.get("doi"),
-                        score_parts={"doi_exact": 1.0},
-                    )
+                    return _doi_match_result(reference_text, paper, self.stats)
 
             # A DOI we have never seen is not a failure — it is a paper outside
             # our corpus. Fall through to title matching, which may still find
             # it under a different identifier.
+
+        # -- 1b. Non-DOI identifier (arXiv -> canonical arXiv DOI / S2) -----
+        arxiv_id = first_arxiv(reference_text)
+        if not doi and arxiv_id:
+            arxiv_doi = arxiv_to_doi(arxiv_id)
+            if arxiv_doi:
+                norm_ax = normalise_doi(arxiv_doi) or arxiv_doi
+                if norm_ax in self._resolution_cache:
+                    cached_paper = self._resolution_cache[norm_ax]
+                    if cached_paper:
+                        return _doi_match_result(reference_text, cached_paper, self.stats)
+
+                paper = paper_repo.find_by_doi(self._conn, arxiv_doi)
+                if paper:
+                    self._resolution_cache[norm_ax] = paper
+                    return _doi_match_result(reference_text, paper, self.stats)
+
+                if self._conn is not None and any(
+                    (self._openalex, self._crossref, self._europe_pmc, self._pubmed, self._semantic_scholar)
+                ):
+                    paper = self._resolve_and_ingest_doi(arxiv_doi)
+                    if paper:
+                        return _doi_match_result(reference_text, paper, self.stats)
+
+            if (
+                self._conn is not None
+                and self._semantic_scholar is not None
+                and hasattr(self._semantic_scholar, "get_paper_by_id")
+            ):
+                try:
+                    s2paper = self._semantic_scholar.get_paper_by_id(f"ARXIV:{arxiv_id}")
+                    if s2paper and s2paper.doi:
+                        paper_id = paper_repo.ingest_paper(
+                            self._conn,
+                            doi=s2paper.doi,
+                            title=s2paper.title,
+                            pub_year=s2paper.publication_year,
+                            venue_name=s2paper.venue,
+                            article_type="journal-article",
+                        )
+                        if paper_id:
+                            paper = paper_repo.find_by_doi(self._conn, s2paper.doi)
+                            if paper:
+                                return _doi_match_result(reference_text, paper, self.stats)
+                except Exception as exc:
+                    logger.warning("semantic_scholar arxiv resolution failed for %s: %s", arxiv_id, exc)
+
+        # Guard against short non-citation labels (e.g. "Reference 4") without a DOI
+        # matching unrelated titles via token_set_ratio.
+        if not doi and not arxiv_id and len(normalise_for_compare(reference_text).split()) < 3:
+            self.stats["unmatched"] += 1
+            return MatchResult.unmatched()
 
         # -- 2. Local full-text candidates, scored precisely ----------------
         best = self._best_local_candidate(reference_text)
@@ -747,13 +1059,25 @@ class ReferenceMatcher:
 
         scored = []
         for candidate in candidates:
-            confidence, parts = score_candidate(
+            confirmed, confidence, parts = confirm_identity_multi_field(
                 reference_text, candidate,
                 candidate_authors=authors.get(candidate["paper_id"], []),
+                crossref_client=self._crossref,
             )
-            scored.append((confidence, parts, candidate))
+            scored.append((confirmed, confidence, parts, candidate))
 
-        confidence, parts, candidate = max(scored, key=lambda t: t[0])
+        confirmed, confidence, parts, candidate = max(
+            scored,
+            key=lambda t: (t[0], t[1], t[2].get("title_similarity", 0.0), t[2].get("author_overlap", 0.0)),
+        )
+        is_confident = confirmed or (confidence >= MATCH_CONFIDENCE_THRESHOLD)
+        if not is_confident and (
+            parts.get("title_similarity", 0.0) < 0.50
+            or parts.get("author_conflict")
+            or parts.get("doi_conflict")
+            or parts.get("venue_conflict")
+        ):
+            return None
         result = MatchResult(
             paper_id=candidate["paper_id"],
             confidence=confidence,
@@ -762,7 +1086,7 @@ class ReferenceMatcher:
             candidate_doi=candidate.get("doi"),
             score_parts=parts,
         )
-        return result, confidence >= MATCH_CONFIDENCE_THRESHOLD
+        return result, is_confident
 
     def _match_via_crossref(self, reference_text: str) -> MatchResult | None:
         """Resolve through Crossref, then require the DOI to exist locally.
@@ -782,7 +1106,7 @@ class ReferenceMatcher:
         ref_hash = hashlib.sha256(reference_text.strip().lower().encode("utf-8")).hexdigest()[:32]
         if self._redis is not None:
             try:
-                if self._redis.get(f"ric:cache:negative_title:{ref_hash}"):
+                if self._redis.get(f"ric:cache:negative_title:v2:{ref_hash}"):
                     return None
             except Exception:
                 pass
@@ -792,7 +1116,7 @@ class ReferenceMatcher:
         timed_out = False
         if quoted and hasattr(self._crossref, "query_title"):
             try:
-                candidates = self._crossref.query_title(quoted, rows=3)
+                candidates = self._crossref.query_title(quoted, rows=5)
                 self._crossref_consecutive_timeouts = 0
             except Exception as exc:
                 exc_str = str(exc).lower()
@@ -802,9 +1126,33 @@ class ReferenceMatcher:
                 logger.warning("crossref title lookup failed: %s", exc)
 
         def _evaluate(works):
+            ranked = []
             for work in works:
                 if not work.doi:
                     continue
+                confirmed, confidence, parts = confirm_identity_multi_field(
+                    reference_text,
+                    {
+                        "title": work.title,
+                        "pub_year": work.publication_year,
+                        "doi": work.doi,
+                        "venue_name": work.venue_name,
+                        "article_type": getattr(work, "work_type", None),
+                    },
+                    candidate_authors=work.author_surnames,
+                    crossref_client=self._crossref,
+                )
+                if confirmed or confidence >= MATCH_CONFIDENCE_THRESHOLD:
+                    ranked.append((confirmed, confidence, parts, work))
+
+            if not ranked:
+                return None
+
+            ranked.sort(
+                key=lambda t: (t[0], t[1], t[2].get("title_similarity", 0.0), t[2].get("author_overlap", 0.0)),
+                reverse=True,
+            )
+            for _, confidence, parts, work in ranked:
                 paper = paper_repo.find_by_doi(self._conn, work.doi)
                 if paper is None and self._conn is not None:
                     try:
@@ -821,24 +1169,17 @@ class ReferenceMatcher:
                             paper = paper_repo.find_by_doi(self._conn, work.doi)
                     except Exception as exc:
                         logger.warning("failed to ingest crossref candidate %s: %s", work.doi, exc)
-
                 if paper is None:
                     continue
-                confidence, parts = score_candidate(
-                    reference_text,
-                    {"title": work.title, "pub_year": work.publication_year},
-                    candidate_authors=work.author_surnames,
+                self._crossref_consecutive_timeouts = 0
+                return MatchResult(
+                    paper_id=paper["paper_id"],
+                    confidence=confidence,
+                    method=MatchMethod.CROSSREF_BIBLIO,
+                    candidate_title=work.title,
+                    candidate_doi=work.doi,
+                    score_parts=parts,
                 )
-                if confidence >= MATCH_CONFIDENCE_THRESHOLD:
-                    self._crossref_consecutive_timeouts = 0
-                    return MatchResult(
-                        paper_id=paper["paper_id"],
-                        confidence=confidence,
-                        method=MatchMethod.CROSSREF_BIBLIO,
-                        candidate_title=work.title,
-                        candidate_doi=work.doi,
-                        score_parts=parts,
-                    )
             return None
 
         hit = _evaluate(candidates)
@@ -848,7 +1189,14 @@ class ReferenceMatcher:
         # If title search just timed out, do not hammer bibliographic search on the same unreachable upstream
         if not timed_out and self._crossref_consecutive_timeouts < 2:
             try:
-                biblio = self._crossref.query_bibliographic(reference_text, rows=3)
+                biblio_query = _clean_reference_for_matching(reference_text)
+                if quoted and any(len(tok) >= 18 for tok in quoted.split()):
+                    # Drop glued PDF tokens when querying Crossref bibliographic search
+                    surnames = " ".join(sorted(extract_surnames(biblio_query)))
+                    short_toks = " ".join(t for t in normalise_for_compare(quoted).split() if len(t) < 18)
+                    yr = extract_year(biblio_query)
+                    biblio_query = " ".join(p for p in (surnames, short_toks, str(yr or "")) if p)
+                biblio = self._crossref.query_bibliographic(biblio_query, rows=5)
                 self._crossref_consecutive_timeouts = 0
                 hit = _evaluate(biblio)
                 if hit is not None:
@@ -874,18 +1222,42 @@ class ReferenceMatcher:
         ref_hash = hashlib.sha256(reference_text.strip().lower().encode("utf-8")).hexdigest()[:32]
         if self._redis is not None:
             try:
-                if self._redis.get(f"ric:cache:negative_title:{ref_hash}"):
+                if self._redis.get(f"ric:cache:negative_title:v2:{ref_hash}"):
                     return None
             except Exception:
                 pass
 
         def _evaluate(works):
+            ranked = []
             for work in works:
                 if not work.doi:
                     continue
                 norm = normalise_doi(work.doi)
                 if not norm:
                     continue
+                confirmed, confidence, parts = confirm_identity_multi_field(
+                    reference_text,
+                    {
+                        "title": work.title,
+                        "pub_year": work.publication_year,
+                        "doi": work.doi,
+                        "venue_name": work.venue_name,
+                        "article_type": getattr(work, "work_type", None),
+                    },
+                    candidate_authors=work.author_surnames,
+                    crossref_client=self._crossref,
+                )
+                if confirmed or confidence >= MATCH_CONFIDENCE_THRESHOLD:
+                    ranked.append((confirmed, confidence, parts, work, norm))
+
+            if not ranked:
+                return None
+
+            ranked.sort(
+                key=lambda t: (t[0], t[1], t[2].get("title_similarity", 0.0), t[2].get("author_overlap", 0.0)),
+                reverse=True,
+            )
+            for _, confidence, parts, work, norm in ranked:
                 paper = paper_repo.find_by_doi(self._conn, norm)
                 if paper is None:
                     try:
@@ -903,32 +1275,24 @@ class ReferenceMatcher:
                             paper = paper_repo.find_by_doi(self._conn, norm)
                     except Exception as exc:
                         logger.warning("failed to ingest openalex candidate %s: %s", norm, exc)
-
                 if paper is None:
                     continue
-
-                confidence, parts = score_candidate(
-                    reference_text,
-                    {"title": work.title, "pub_year": work.publication_year},
-                    candidate_authors=work.author_surnames,
+                self._openalex_consecutive_timeouts = 0
+                return MatchResult(
+                    paper_id=paper["paper_id"],
+                    confidence=confidence,
+                    method=MatchMethod.CROSSREF_BIBLIO,
+                    candidate_title=work.title,
+                    candidate_doi=norm,
+                    score_parts=parts,
                 )
-                if confidence >= MATCH_CONFIDENCE_THRESHOLD:
-                    self._openalex_consecutive_timeouts = 0
-                    return MatchResult(
-                        paper_id=paper["paper_id"],
-                        confidence=confidence,
-                        method=MatchMethod.CROSSREF_BIBLIO,
-                        candidate_title=work.title,
-                        candidate_doi=norm,
-                        score_parts=parts,
-                    )
             return None
 
         quoted = extract_title_from_quotes(reference_text)
         timed_out = False
         if quoted:
             try:
-                candidates = self._openalex.search_works(quoted, limit=3)
+                candidates = self._openalex.search_works(quoted, limit=5)
                 self._openalex_consecutive_timeouts = 0
                 hit = _evaluate(candidates)
                 if hit is not None:
@@ -942,7 +1306,7 @@ class ReferenceMatcher:
 
         if not timed_out and self._openalex_consecutive_timeouts < 2:
             try:
-                candidates = self._openalex.search_works(reference_text, limit=3)
+                candidates = self._openalex.search_works(reference_text, limit=5)
                 self._openalex_consecutive_timeouts = 0
                 return _evaluate(candidates)
             except Exception as exc:

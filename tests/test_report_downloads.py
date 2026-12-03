@@ -401,10 +401,12 @@ class TestExportSecurityAndAccessControl:
             r_owner = owner.get(f"/report/{report_id}/export.{suffix}")
             assert r_owner.status_code == 200
 
-        # Unauthenticated visitor gets 404 on all 3 formats
+        # Unauthenticated visitor is redirected to /login
         anon = app.test_client()
         for suffix in ("pdf", "csv", "txt"):
-            assert anon.get(f"/report/{report_id}/export.{suffix}").status_code == 404
+            r_anon = anon.get(f"/report/{report_id}/export.{suffix}")
+            assert r_anon.status_code == 302
+            assert "/login" in r_anon.headers["Location"]
 
         # Cross-user gets 404 on all 3 formats
         other = app.test_client()

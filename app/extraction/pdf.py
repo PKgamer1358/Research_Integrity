@@ -163,12 +163,63 @@ def _extract_in_child(path: str) -> dict:
         total = 0
         truncated = False
 
+        import re as _re
+
+        _BOILERPLATE_LINE_RE = _re.compile(
+            r"(?:Authorized\s+licensed\s+use\s+limited\s+to:"
+            r"|Downloaded\s+(?:on|from)\s+.*?(?:IEEE\s+Xplore|ACM\s+Digital\s+Library|ScienceDirect|SpringerLink)"
+            r"|Restrictions\s+apply\."
+            r"|Personal\s+use\s+is\s+permitted,\s+but\s+republication)",
+            _re.IGNORECASE,
+        )
+        _RUNNING_HEADER_RE = _re.compile(
+            r"^\s*[A-Z][A-Z\s\-']{1,30}\s+et\s+al\.:\s+[A-Z0-9\s:,\-']+\s+\d{1,4}\s*$"
+        )
+
+        def _strip_boilerplate(txt: str) -> str:
+            lines = []
+            for ln in txt.splitlines():
+                if _BOILERPLATE_LINE_RE.search(ln) or _RUNNING_HEADER_RE.match(ln):
+                    continue
+                lines.append(ln)
+            return "\n".join(lines).strip()
+
+        def _extract_page_text(page) -> str:
+            """Extract page text, sorting two-column layouts left-column-first."""
+            blocks = page.get_text("blocks") or []
+            text_blocks = []
+            for b in blocks:
+                if len(b) >= 7 and b[6] == 0 and (b[4] or "").strip():
+                    cleaned_b = _strip_boilerplate(b[4].replace("\xa0", " "))
+                    if cleaned_b:
+                        text_blocks.append((b[0], b[1], b[2], b[3], cleaned_b, b[5], b[6]))
+            if not text_blocks:
+                return _strip_boilerplate(page.get_text("text") or "")
+
+            page_width = float(page.rect.width or 0.0)
+            if page_width > 0 and len(text_blocks) >= 4:
+                mid = page_width * 0.48
+                left = [b for b in text_blocks if b[2] <= mid + 18.0]
+                right = [b for b in text_blocks if b[0] >= mid - 18.0]
+                spanning = [b for b in text_blocks if b not in left and b not in right]
+                # Only treat as two-column if both columns have multiple blocks and
+                # most blocks don't span the center gutter.
+                if len(left) >= 2 and len(right) >= 2 and len(spanning) <= max(2, len(text_blocks) // 3):
+                    spanning.sort(key=lambda b: (round(b[1], 1), round(b[0], 1)))
+                    left.sort(key=lambda b: (round(b[1], 1), round(b[0], 1)))
+                    right.sort(key=lambda b: (round(b[1], 1), round(b[0], 1)))
+                    # Top spanning blocks (title/abstract/headers) before columns, bottom spanning after
+                    top_span = [b for b in spanning if b[1] < left[0][1]]
+                    bot_span = [b for b in spanning if b[1] >= left[0][1]]
+                    ordered = top_span + left + right + bot_span
+                    return "\n".join(b[4].strip() for b in ordered)
+
+            text_blocks.sort(key=lambda b: (round(b[1], 1), round(b[0], 1)))
+            return "\n".join(b[4].strip() for b in text_blocks)
+
         for page in document:
             try:
-                # "text" mode, not "blocks" or "html": the reference splitter
-                # wants plain lines, and the richer modes add markup that
-                # would have to be stripped again.
-                page_text = page.get_text("text") or ""
+                page_text = _extract_page_text(page)
             except Exception:
                 # One unreadable page must not lose the other ninety-nine —
                 # a damaged image stream mid-document is common and the
